@@ -1,0 +1,80 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// An immutable description of a single HTTP request.
+public struct NetworkRequest: Sendable, Hashable {
+    public var url: URL
+    public var method: String
+    public var headers: [String: String]
+
+    public init(url: URL, method: String = "GET", headers: [String: String] = [:]) {
+        self.url = url
+        self.method = method
+        self.headers = headers
+    }
+}
+
+/// The outcome of a completed HTTP exchange.
+public struct NetworkResponse: Sendable {
+    public let statusCode: Int
+    public let headers: [String: String]
+    public let body: Data
+    public let receivedAt: Date
+
+    public init(statusCode: Int, headers: [String: String], body: Data, receivedAt: Date = Date()) {
+        self.statusCode = statusCode
+        self.headers = headers
+        self.body = body
+        self.receivedAt = receivedAt
+    }
+
+    /// Case-insensitive header lookup.
+    public func header(_ name: String) -> String? {
+        for (key, value) in headers where key.caseInsensitiveCompare(name) == .orderedSame {
+            return value
+        }
+        return nil
+    }
+}
+
+/// Transport abstraction so custom HTTP stacks (NIO, Android, ...) drop in
+/// cleanly without touching the fetcher.
+public protocol NetworkClient: Sendable {
+    func execute(_ request: NetworkRequest) async throws -> NetworkResponse
+}
+
+/// `URLSession`-backed `NetworkClient` (Apple platforms, Linux, Windows via
+/// `FoundationNetworking`).
+public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
+    private let session: URLSession
+
+    public init(session: URLSession = URLSession(configuration: .ephemeral)) {
+        self.session = session
+    }
+
+    public func execute(_ request: NetworkRequest) async throws -> NetworkResponse {
+        var urlRequest = URLRequest(url: request.url)
+        urlRequest.httpMethod = request.method
+        for (name, value) in request.headers {
+            urlRequest.setValue(value, forHTTPHeaderField: name)
+        }
+        let (data, urlResponse) = try await session.data(for: urlRequest)
+        let statusCode = (urlResponse as? HTTPURLResponse)?.statusCode ?? 200
+        var headers: [String: String] = [:]
+        if let http = urlResponse as? HTTPURLResponse {
+            for (name, value) in http.allHeaderFields {
+                if let key = name as? String, let stringValue = value as? String {
+                    headers[key] = stringValue
+                }
+            }
+        }
+        return NetworkResponse(
+            statusCode: statusCode,
+            headers: headers,
+            body: data,
+            receivedAt: Date()
+        )
+    }
+}

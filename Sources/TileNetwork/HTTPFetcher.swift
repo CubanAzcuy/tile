@@ -1,0 +1,254 @@
+import Foundation
+import TileCore
+
+/// Retry policy for transient network failures and status codes.
+public struct RetryPolicy: Sendable {
+    public var maxAttempts: Int
+    public var baseDelay: TimeInterval
+    public var retryableStatusCodes: Set<Int>
+
+    public init(
+        maxAttempts: Int = 3,
+        baseDelay: TimeInterval = 0.25,
+        retryableStatusCodes: Set<Int> = [408, 429, 500, 502, 503, 504]
+    ) {
+        self.maxAttempts = maxAttempts
+        self.baseDelay = baseDelay
+        self.retryableStatusCodes = retryableStatusCodes
+    }
+
+    /// No retries: exactly one attempt, no delay.
+    public static let none = RetryPolicy(maxAttempts: 1, baseDelay: 0, retryableStatusCodes: [])
+}
+
+// MARK: - HTTPFetcher
+
+/// Fetcher for `http`/`https` URLs with disk-cache freshness checks,
+/// conditional revalidation (`ETag` / `Last-Modified` → `304`), and bounded
+/// retries of transient failures.
+public struct HTTPFetcher: Fetcher {
+    private let request: ImageRequest
+    private let url: URL
+    private let diskCacheKey: String?
+    private let client: any NetworkClient
+    private let retryPolicy: RetryPolicy
+    private let imageLoader: any ImageLoader
+
+    init(
+        request: ImageRequest,
+        url: URL,
+        diskCacheKey: String?,
+        client: any NetworkClient,
+        retryPolicy: RetryPolicy,
+        imageLoader: any ImageLoader
+    ) {
+        self.request = request
+        self.url = url
+        self.diskCacheKey = diskCacheKey
+        self.client = client
+        self.retryPolicy = retryPolicy
+        self.imageLoader = imageLoader
+    }
+
+    public func fetch() async throws -> FetchResult {
+        let mimeType = MimeGuesser.fromExtension(url.pathExtension)
+        guard let diskCache = imageLoader.diskCache, let key = diskCacheKey else {
+            return try await performNetworkFetch(mimeType: mimeType, conditionalHeaders: [:])
+        }
+
+        // 1. Disk cache fast path (when reads are enabled).
+        if request.diskCachePolicy.readEnabled,
+           let snapshot = try? diskCache.openSnapshot(key: key) {
+            if let metadata = decodeMetadata(snapshot) {
+                if metadata.isFresh() {
+                    return .source(
+                        .file(snapshot.dataURL, diskCacheSnapshot: snapshot, mimeType: mimeType),
+                        mimeType: mimeType,
+                        dataSource: .disk
+                    )
+                }
+                // Stale → conditional revalidation with If-None-Match / If-Modified-Since.
+                let conditional = metadata.conditionalHeaders()
+                if !conditional.isEmpty {
+                    return try await performNetworkFetch(
+                        mimeType: mimeType,
+                        conditionalHeaders: conditional,
+                        snapshot: snapshot,
+                        existingMetadata: metadata
+                    )
+                }
+            }
+            snapshot.close()
+        }
+        return try await performNetworkFetch(mimeType: mimeType, conditionalHeaders: [:])
+    }
+
+    private func performNetworkFetch(
+        mimeType: String?,
+        conditionalHeaders: [String: String],
+        snapshot: DiskCacheSnapshot? = nil,
+        existingMetadata: CachedHTTPMetadata? = nil
+    ) async throws -> FetchResult {
+        var requestHeaders = request.headers
+        for (name, value) in conditionalHeaders {
+            requestHeaders[name] = value
+        }
+        let networkRequest = NetworkRequest(url: url, method: "GET", headers: requestHeaders)
+
+        var response: NetworkResponse
+        var attempt = 0
+        while true {
+            attempt += 1
+            try Task.checkCancellation()
+            do {
+                response = try await client.execute(networkRequest)
+            } catch is CancellationError {
+                throw TileError.cancelled
+            } catch {
+                if attempt >= retryPolicy.maxAttempts {
+                    throw TileError.networkError(statusCode: nil, message: String(describing: error))
+                }
+                try await retryDelay(attempt)
+                continue
+            }
+            if response.statusCode == 304, let snapshot, let existingMetadata {
+                // Not Modified: refresh metadata, serve cached bytes from disk.
+                let merged = existingMetadata.merged(
+                    with304Headers: response.headers,
+                    receivedAt: response.receivedAt
+                )
+                // Read the payload while the snapshot holds the entry open,
+                // then release it before opening an editor for the refresh.
+                let payload = (try? snapshot.readData()) ?? Data()
+                snapshot.close()
+                refreshMetadata(merged, payload: payload, key: diskCacheKey, diskCache: imageLoader.diskCache)
+                return .source(
+                    .file(snapshot.dataURL, diskCacheSnapshot: snapshot, mimeType: mimeType),
+                    mimeType: mimeType,
+                    dataSource: .disk
+                )
+            }
+            if retryPolicy.retryableStatusCodes.contains(response.statusCode),
+               attempt < retryPolicy.maxAttempts {
+                try await retryDelay(attempt)
+                continue
+            }
+            break
+        }
+
+        guard (200...299).contains(response.statusCode) else {
+            snapshot?.close()
+            throw TileError.networkError(
+                statusCode: response.statusCode,
+                message: "HTTP \(response.statusCode) for \(url.absoluteString)"
+            )
+        }
+
+        let control = CacheControl.parse(response.header("Cache-Control"))
+        if let key = diskCacheKey, let diskCache = imageLoader.diskCache,
+           request.diskCachePolicy.writeEnabled, !control.noStore {
+            let metadata = CachedHTTPMetadata(
+                statusCode: response.statusCode,
+                headers: response.headers,
+                receivedAt: response.receivedAt
+            )
+            let metadataJSON = (try? JSONEncoder().encode(metadata)) ?? Data()
+            if let editor = try? diskCache.openEditor(key: key) {
+                do {
+                    try editor.writeData(response.body)
+                    try editor.writeMetadata(metadataJSON)
+                    if let newSnapshot = try editor.commitAndOpenSnapshot() {
+                        return .source(
+                            .file(newSnapshot.dataURL, diskCacheSnapshot: newSnapshot, mimeType: mimeType),
+                            mimeType: mimeType,
+                            dataSource: .disk
+                        )
+                    }
+                    try editor.commit()
+                } catch {
+                    editor.abort()
+                }
+            }
+        }
+
+        // Disk cache unavailable, disabled, or `no-store`: memory source.
+        return .source(.memory(response.body, mimeType: mimeType), mimeType: mimeType, dataSource: .network)
+    }
+
+    private func retryDelay(_ attempt: Int) async throws {
+        let delay = retryPolicy.baseDelay * pow(2.0, Double(attempt - 1))
+        do {
+            try await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
+        } catch {
+            throw TileError.cancelled
+        }
+    }
+
+    private func decodeMetadata(_ snapshot: DiskCacheSnapshot) -> CachedHTTPMetadata? {
+        guard let metadataData = try? snapshot.readMetadata(), !metadataData.isEmpty else { return nil }
+        return try? JSONDecoder().decode(CachedHTTPMetadata.self, from: metadataData)
+    }
+
+    /// Snapshots are read-only handles, so refreshed `304` metadata is written
+    /// through a fresh editor once the snapshot is closed.
+    private func refreshMetadata(
+        _ metadata: CachedHTTPMetadata,
+        payload: Data,
+        key: String?,
+        diskCache: (any DiskCache)?
+    ) {
+        guard let key, let diskCache else { return }
+        let metadataJSON = (try? JSONEncoder().encode(metadata)) ?? Data()
+        guard let editor = try? diskCache.openEditor(key: key) else { return }
+        do {
+            try editor.writeData(payload)
+            try editor.writeMetadata(metadataJSON)
+            try editor.commit()
+        } catch {
+            editor.abort()
+        }
+    }
+}
+
+// MARK: - HTTPFetcherFactory
+
+public final class HTTPFetcherFactory: FetcherFactory, @unchecked Sendable {
+    private let client: any NetworkClient
+    private let retryPolicy: RetryPolicy
+
+    public init(client: any NetworkClient = URLSessionNetworkClient(), retryPolicy: RetryPolicy = RetryPolicy()) {
+        self.client = client
+        self.retryPolicy = retryPolicy
+    }
+
+    public func create(
+        data: ImageData,
+        options: DecodeOptions,
+        imageLoader: any ImageLoader
+    ) -> (any Fetcher)? {
+        guard case .url(let url) = data, url.scheme == "http" || url.scheme == "https" else { return nil }
+        let keyer = DefaultKeyer()
+        let diskCacheKey = keyer.key(for: data, options: options)
+        let request = ImageRequest(url: url)
+        return HTTPFetcher(
+            request: request,
+            url: url,
+            diskCacheKey: diskCacheKey,
+            client: client,
+            retryPolicy: retryPolicy,
+            imageLoader: imageLoader
+        )
+    }
+}
+
+// MARK: - Builder extension
+
+public extension ComponentRegistry.Builder {
+    @discardableResult
+    func addNetwork(
+        client: any NetworkClient = URLSessionNetworkClient(),
+        retryPolicy: RetryPolicy = RetryPolicy()
+    ) -> ComponentRegistry.Builder {
+        add(fetcherFactory: HTTPFetcherFactory(client: client, retryPolicy: retryPolicy))
+    }
+}

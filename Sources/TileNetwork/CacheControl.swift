@@ -1,0 +1,181 @@
+import Foundation
+
+/// RFC 9111 `Cache-Control` directive subset relevant to Tile.
+public struct CacheControl: Sendable, Equatable {
+    public var noCache: Bool
+    public var noStore: Bool
+    public var maxAge: TimeInterval?
+    public var mustRevalidate: Bool
+    public var staleWhileRevalidate: TimeInterval?
+
+    public init(
+        noCache: Bool = false,
+        noStore: Bool = false,
+        maxAge: TimeInterval? = nil,
+        mustRevalidate: Bool = false,
+        staleWhileRevalidate: TimeInterval? = nil
+    ) {
+        self.noCache = noCache
+        self.noStore = noStore
+        self.maxAge = maxAge
+        self.mustRevalidate = mustRevalidate
+        self.staleWhileRevalidate = staleWhileRevalidate
+    }
+
+    /// Parses a `Cache-Control` header value; unknown directives are ignored.
+    public static func parse(_ headerValue: String?) -> CacheControl {
+        guard let headerValue else { return CacheControl() }
+        var result = CacheControl()
+        for rawDirective in headerValue.split(separator: ",") {
+            let directive = rawDirective.trimmingCharacters(in: .whitespaces)
+            guard !directive.isEmpty else { continue }
+            let parts = directive.split(separator: "=", maxSplits: 1)
+            let name = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = parts.count > 1
+                ? parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+                : nil
+            switch name {
+            case "no-cache":
+                result.noCache = true
+            case "no-store":
+                result.noStore = true
+            case "max-age":
+                if let value, let seconds = TimeInterval(value), seconds >= 0 {
+                    result.maxAge = seconds
+                }
+            case "must-revalidate":
+                result.mustRevalidate = true
+            case "stale-while-revalidate":
+                if let value, let seconds = TimeInterval(value), seconds >= 0 {
+                    result.staleWhileRevalidate = seconds
+                }
+            default:
+                break
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - HTTP-date parsing
+
+/// Strict-ish RFC 9110 HTTP-date parsing (`IMF-fixdate` plus the two
+/// obsolete formats) without `DateFormatter` locale pitfalls.
+enum HTTPDateParser {
+    static func parse(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss zzz", // IMF-fixdate
+            "EEEE, dd-MMM-yy HH:mm:ss zzz", // obsolete RFC 850
+            "EEE MMM d HH:mm:ss yyyy",      // asctime
+        ]
+        for format in formats {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "GMT")
+            formatter.dateFormat = format
+            if let date = formatter.date(from: value) {
+                return date
+            }
+        }
+        return nil
+    }
+
+    static func format(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - CachedHTTPMetadata
+
+/// JSON-serialized alongside the payload bytes in the disk cache; carries the
+/// response headers needed for freshness and conditional revalidation.
+public struct CachedHTTPMetadata: Codable, Sendable {
+    public var statusCode: Int
+    public var headers: [String: String]
+    public var receivedAt: TimeInterval
+
+    public init(statusCode: Int, headers: [String: String], receivedAt: TimeInterval) {
+        self.statusCode = statusCode
+        self.headers = headers
+        self.receivedAt = receivedAt
+    }
+
+    public init(statusCode: Int, headers: [String: String], receivedAt: Date) {
+        self.init(statusCode: statusCode, headers: headers, receivedAt: receivedAt.timeIntervalSince1970)
+    }
+
+    /// Case-insensitive header lookup.
+    public func header(_ name: String) -> String? {
+        for (key, value) in headers where key.caseInsensitiveCompare(name) == .orderedSame {
+            return value
+        }
+        return nil
+    }
+
+    /// `true` when the entry is still fresh per `Cache-Control: max-age` (or
+    /// `Expires`, when no max-age is present).
+    public func isFresh(now: Date = Date()) -> Bool {
+        let control = CacheControl.parse(header("Cache-Control"))
+        if let maxAge = control.maxAge {
+            return now.timeIntervalSince1970 - receivedAt < maxAge
+        }
+        if let expires = HTTPDateParser.parse(header("Expires")) {
+            return now < expires
+        }
+        // Heuristic: without any freshness directives treat the entry as
+        // stale so conditional revalidation can still happen.
+        return false
+    }
+
+    /// `If-None-Match` (from `ETag`) and `If-Modified-Since` (from
+    /// `Last-Modified`) for conditional revalidation requests.
+    public func conditionalHeaders() -> [String: String] {
+        var result: [String: String] = [:]
+        if let etag = header("ETag") {
+            result["If-None-Match"] = etag
+        } else if let lastModified = header("Last-Modified") {
+            result["If-Modified-Since"] = lastModified
+        }
+        return result
+    }
+
+    /// Produces updated metadata after a `304 Not Modified`: cached headers
+    /// merge with the 304 response headers (304 wins), and the entry becomes
+    /// fresh again from the new received date.
+    public func merged(with304Headers: [String: String], receivedAt: Date) -> CachedHTTPMetadata {
+        var merged = headers
+        for (key, value) in with304Headers {
+            merged[key.lowercased()] = value
+        }
+        return CachedHTTPMetadata(
+            statusCode: statusCode,
+            headers: merged,
+            receivedAt: receivedAt.timeIntervalSince1970
+        )
+    }
+
+    // MARK: Coding
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        statusCode = try container.decode(Int.self, forKey: .statusCode)
+        headers = try container.decode([String: String].self, forKey: .headers)
+        receivedAt = try container.decode(TimeInterval.self, forKey: .receivedAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(statusCode, forKey: .statusCode)
+        try container.encode(headers, forKey: .headers)
+        try container.encode(receivedAt, forKey: .receivedAt)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case statusCode, headers, receivedAt
+    }
+}

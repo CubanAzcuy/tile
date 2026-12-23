@@ -1,0 +1,387 @@
+import Foundation
+
+/// A read-only handle on a cached entry. Snapshots are reference counted:
+/// while any snapshot is open the entry cannot be edited or evicted.
+public final class DiskCacheSnapshot: @unchecked Sendable {
+    public let dataURL: URL
+    public let metadataURL: URL
+
+    private let lock = PlatformLock()
+    private let onClose: @Sendable () -> Void
+    private var closed = false
+
+    init(dataURL: URL, metadataURL: URL, onClose: @escaping @Sendable () -> Void) {
+        self.dataURL = dataURL
+        self.metadataURL = metadataURL
+        self.onClose = onClose
+    }
+
+    deinit {
+        close()
+    }
+
+    /// The cached payload bytes.
+    public func readData() throws -> Data {
+        try Data(contentsOf: dataURL)
+    }
+
+    /// The optional sidecar metadata bytes (`nil` when absent).
+    public func readMetadata() throws -> Data? {
+        guard FileManager.default.fileExists(atPath: metadataURL.path) else { return nil }
+        return try Data(contentsOf: metadataURL)
+    }
+
+    /// Releases the entry for editing/eviction. Idempotent; also invoked on
+    /// deinit for convenience.
+    public func close() {
+        let shouldClose: Bool = lock.withLock {
+            defer { closed = true }
+            return !closed
+        }
+        if shouldClose { onClose() }
+    }
+}
+
+/// A transactional writer for a single cache key. While an editor is open
+/// for a key, further editors for that key return `nil`.
+public final class DiskCacheEditor: @unchecked Sendable {
+    public let dataURL: URL
+    public let metadataURL: URL
+
+    private let directory: URL
+    private let hashName: String
+    private let onFinish: @Sendable (_ dataBytes: Int64, _ metadataBytes: Int64, _ committed: Bool) -> Void
+    private let onCommitAndOpenSnapshot: @Sendable () -> DiskCacheSnapshot?
+    private let lock = PlatformLock()
+    private var wroteData = false
+    private var wroteMetadata = false
+    private var dataBytes: Int64 = 0
+    private var metadataBytes: Int64 = 0
+
+    init(
+        directory: URL,
+        hashName: String,
+        onFinish: @escaping @Sendable (Int64, Int64, Bool) -> Void,
+        onCommitAndOpenSnapshot: @escaping @Sendable () -> DiskCacheSnapshot?
+    ) {
+        self.directory = directory
+        self.hashName = hashName
+        self.onFinish = onFinish
+        self.onCommitAndOpenSnapshot = onCommitAndOpenSnapshot
+        self.dataURL = directory.appendingPathComponent("\(hashName).0")
+        self.metadataURL = directory.appendingPathComponent("\(hashName).1")
+    }
+
+    private var temporaryDataURL: URL {
+        directory.appendingPathComponent("\(hashName).0.tmp")
+    }
+
+    private var temporaryMetadataURL: URL {
+        directory.appendingPathComponent("\(hashName).1.tmp")
+    }
+
+    /// Buffers the payload to a temporary file; it becomes visible on
+    /// `commit()` (Foundation's `.atomic` write = temp + rename).
+    public func writeData(_ data: Data) throws {
+        try data.write(to: temporaryDataURL, options: [.atomic])
+        lock.withLock {
+            wroteData = true
+            dataBytes = Int64(data.count)
+        }
+    }
+
+    /// Buffers the metadata to a temporary file; visible on `commit()`.
+    public func writeMetadata(_ data: Data) throws {
+        try data.write(to: temporaryMetadataURL, options: [.atomic])
+        lock.withLock {
+            wroteMetadata = true
+            metadataBytes = Int64(data.count)
+        }
+    }
+
+    /// Atomically installs the buffered files and updates the cache.
+    public func commit() throws {
+        let (data, metadata): (Bool, Bool) = lock.withLock { (wroteData, wroteMetadata) }
+        let fileManager = FileManager.default
+
+        if data {
+            try replace(temporaryDataURL, with: dataURL, fileManager: fileManager)
+        }
+        if metadata {
+            try replace(temporaryMetadataURL, with: metadataURL, fileManager: fileManager)
+        }
+        // Drop a stale metadata file when only data was rewritten.
+        if data && !metadata && fileManager.fileExists(atPath: metadataURL.path) {
+            try? fileManager.removeItem(at: metadataURL)
+        }
+
+        let (dBytes, mBytes) = lock.withLock { (dataBytes, metadataBytes) }
+        onFinish(dBytes, mBytes, true)
+    }
+
+    /// Commits and returns a snapshot of the freshly written entry.
+    public func commitAndOpenSnapshot() throws -> DiskCacheSnapshot? {
+        try commit()
+        return onCommitAndOpenSnapshot()
+    }
+
+    /// Discards the buffered files; the previously committed entry (if any)
+    /// stays intact.
+    public func abort() {
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(at: temporaryDataURL)
+        try? fileManager.removeItem(at: temporaryMetadataURL)
+        onFinish(0, 0, false)
+    }
+
+    private func replace(_ source: URL, with destination: URL, fileManager: FileManager) throws {
+        if fileManager.fileExists(atPath: destination.path) {
+            try fileManager.removeItem(at: destination)
+        }
+        try fileManager.moveItem(at: source, to: destination)
+    }
+}
+
+/// A persistent, byte-budgeted, LRU-evicting disk cache with snapshot /
+/// editor semantics (Okio-style, as in Coil 3).
+public protocol DiskCache: AnyObject, Sendable {
+    /// Root directory holding the cache files.
+    var directory: URL { get }
+    /// Maximum total size of data + metadata files, in bytes.
+    var maxSize: Int64 { get }
+    /// Current total size of data + metadata files, in bytes.
+    var size: Int64 { get }
+    /// Opens a read handle, or `nil` when the key is absent.
+    func openSnapshot(key: String) throws -> DiskCacheSnapshot?
+    /// Opens an exclusive writer, or `nil` when the key already has an open
+    /// editor or snapshot.
+    func openEditor(key: String) throws -> DiskCacheEditor?
+    /// Removes the entry. Returns whether anything was removed.
+    func remove(key: String) throws -> Bool
+    /// Removes every entry.
+    func clear() throws
+}
+
+/// The real `DiskCache`: SHA-256-hashed keys, `.0` (data) + `.1` (metadata)
+/// file pairs, reference-counted snapshots, per-key exclusive editors and
+/// LRU eviction by byte budget. State survives re-instantiation because the
+/// directory is rescanned on init.
+public final class RealDiskCache: DiskCache, @unchecked Sendable {
+    private struct Entry {
+        var dataBytes: Int64 = 0
+        var metadataBytes: Int64 = 0
+        var lastAccess = Date()
+        var refCount = 0
+        var editorActive = false
+    }
+
+    public let directory: URL
+    public let maxSizeValue: Int64
+
+    private let lock = PlatformLock()
+    private var entries: [String: Entry] = [:]
+
+    /// - Parameters:
+    ///   - directory: Cache directory (created if missing).
+    ///   - maxSize: Byte budget; entries are LRU-evicted when exceeded.
+    public init(directory: URL, maxSize: Int64 = 256 * 1024 * 1024) {
+        self.directory = directory
+        self.maxSizeValue = maxSize
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        rebuildEntries()
+    }
+
+    public var maxSize: Int64 { maxSizeValue }
+
+    public var size: Int64 {
+        lock.withLock { totalSizeLocked() }
+    }
+
+    // MARK: - DiskCache
+
+    public func openSnapshot(key: String) throws -> DiskCacheSnapshot? {
+        openSnapshot(hashName: TileSHA256.hex(key))
+    }
+
+    public func openEditor(key: String) throws -> DiskCacheEditor? {
+        let name = TileSHA256.hex(key)
+        let acquired: Bool = lock.withLock {
+            if var entry = entries[name] {
+                guard entry.refCount == 0 && !entry.editorActive else { return false }
+                entry.editorActive = true
+                entries[name] = entry
+            } else {
+                var entry = Entry()
+                entry.editorActive = true
+                entries[name] = entry
+            }
+            return true
+        }
+        guard acquired else { return nil }
+
+        return DiskCacheEditor(
+            directory: directory,
+            hashName: name,
+            onFinish: { [weak self] dataBytes, metadataBytes, committed in
+                if committed {
+                    self?.finishCommit(name, dataBytes: dataBytes, metadataBytes: metadataBytes)
+                } else {
+                    self?.finishAbort(name)
+                }
+            },
+            onCommitAndOpenSnapshot: { [weak self] in
+                self?.openSnapshot(hashName: name)
+            }
+        )
+    }
+
+    public func remove(key: String) throws -> Bool {
+        let name = TileSHA256.hex(key)
+        let fileManager = FileManager.default
+        let dataURL = directory.appendingPathComponent("\(name).0")
+        let metadataURL = directory.appendingPathComponent("\(name).1")
+
+        return lock.withLock {
+            guard let entry = entries[name] else { return false }
+            guard entry.refCount == 0 && !entry.editorActive else { return false }
+            try? fileManager.removeItem(at: dataURL)
+            try? fileManager.removeItem(at: metadataURL)
+            entries[name] = nil
+            return true
+        }
+    }
+
+    public func clear() throws {
+        let fileManager = FileManager.default
+        let toRemove: [URL] = lock.withLock {
+            entries.removeAll()
+            return directoryContents(fileManager: fileManager)
+        }
+        for url in toRemove {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    // MARK: - Snapshot internals
+
+    private func openSnapshot(hashName name: String) -> DiskCacheSnapshot? {
+        let acquired: Bool = lock.withLock {
+            guard var entry = entries[name], !entry.editorActive else { return false }
+            entry.refCount += 1
+            entry.lastAccess = Date()
+            entries[name] = entry
+            return true
+        }
+        guard acquired else { return nil }
+
+        let dataURL = directory.appendingPathComponent("\(name).0")
+        let metadataURL = directory.appendingPathComponent("\(name).1")
+
+        // The file could have vanished between scans; treat as a miss.
+        guard FileManager.default.fileExists(atPath: dataURL.path) else {
+            endRead(name)
+            return nil
+        }
+
+        return DiskCacheSnapshot(dataURL: dataURL, metadataURL: metadataURL) { [weak self] in
+            self?.endRead(name)
+        }
+    }
+
+    private func endRead(_ name: String) {
+        lock.withLock {
+            if var entry = entries[name] {
+                entry.refCount -= 1
+                entries[name] = entry
+            }
+        }
+    }
+
+    // MARK: - Editor callbacks
+
+    private func finishCommit(_ name: String, dataBytes: Int64, metadataBytes: Int64) {
+        lock.withLock {
+            var entry = entries[name] ?? Entry()
+            entry.editorActive = false
+            entry.dataBytes = dataBytes
+            entry.metadataBytes = metadataBytes
+            entry.lastAccess = Date()
+            entries[name] = entry
+        }
+        evictIfNeeded()
+    }
+
+    private func finishAbort(_ name: String) {
+        lock.withLock {
+            if var entry = entries[name] {
+                entry.editorActive = false
+                if entry.dataBytes == 0 && entry.metadataBytes == 0 {
+                    // Aborted a brand-new entry: drop the placeholder.
+                    entries[name] = nil
+                } else {
+                    entries[name] = entry
+                }
+            }
+        }
+    }
+
+    // MARK: - Eviction & scanning
+
+    private func evictIfNeeded() {
+        let fileManager = FileManager.default
+        while true {
+            let victim: String? = lock.withLock {
+                guard totalSizeLocked() > maxSizeValue else { return nil }
+                // Least recently used, unreferenced, unedited entry.
+                let candidate = entries
+                    .filter { $0.value.refCount == 0 && !$0.value.editorActive }
+                    .min { $0.value.lastAccess < $1.value.lastAccess }
+                guard let candidate else { return nil }
+                entries[candidate.key] = nil
+                return candidate.key
+            }
+            guard let victim else { return }
+            try? fileManager.removeItem(at: directory.appendingPathComponent("\(victim).0"))
+            try? fileManager.removeItem(at: directory.appendingPathComponent("\(victim).1"))
+        }
+    }
+
+    private func totalSizeLocked() -> Int64 {
+        entries.values.reduce(0) { $0 + $1.dataBytes + $1.metadataBytes }
+    }
+
+    private func rebuildEntries() {
+        let fileManager = FileManager.default
+        lock.withLock {
+            entries.removeAll()
+            for url in directoryContents(fileManager: fileManager) where url.pathExtension == "0" {
+                let name = url.deletingPathExtension().lastPathComponent
+                var entry = Entry()
+                if let attributes = try? fileManager.attributesOfItem(atPath: url.path) {
+                    entry.dataBytes = fileSize(attributes)
+                    entry.lastAccess = (attributes[.modificationDate] as? Date) ?? entry.lastAccess
+                }
+                let metadataURL = directory.appendingPathComponent("\(name).1")
+                if fileManager.fileExists(atPath: metadataURL.path),
+                   let attributes = try? fileManager.attributesOfItem(atPath: metadataURL.path) {
+                    entry.metadataBytes = fileSize(attributes)
+                }
+                entries[name] = entry
+            }
+        }
+    }
+
+    private func fileSize(_ attributes: [FileAttributeKey: Any]) -> Int64 {
+        switch attributes[.size] {
+        case let number as NSNumber: return number.int64Value
+        case let int as Int64: return int
+        case let int as Int: return Int64(int)
+        default: return 0
+        }
+    }
+
+    private func directoryContents(fileManager: FileManager) -> [URL] {
+        (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))?
+            .filter { !$0.hasDirectoryPath } ?? []
+    }
+}
