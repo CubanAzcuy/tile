@@ -47,16 +47,21 @@ public final class AsyncSemaphore: @unchecked Sendable {
         // atomically ordered against the cancellation handler via `lock`.
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let resumeNow: CheckedContinuation<Void, Error>? = lock.withLock {
+                let resumeNow: Result<Void, Error>? = lock.withLock {
                     if waiter.cancelled {
                         // onCancel ran before this body: don't enqueue, fail now.
-                        return continuation
+                        return .failure(CancellationError())
+                    }
+                    // A permit may have come back since the fast path looked; nobody would wake us for it.
+                    if waiters.isEmpty && available > 0 {
+                        available -= 1
+                        return .success(())
                     }
                     waiter.continuation = continuation
                     waiters.append(waiter)
                     return nil
                 }
-                resumeNow?.resume(throwing: CancellationError())
+                if let resumeNow { continuation.resume(with: resumeNow) }
             }
         } onCancel: {
             let toResume: CheckedContinuation<Void, Error>? = self.lock.withLock {
