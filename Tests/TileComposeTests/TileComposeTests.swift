@@ -1,7 +1,7 @@
 import XCTest
 import TileCore
 import MetalComposeRuntime
-@testable import TileComposeCore
+@testable import TileCompose
 
 // MARK: - Test doubles
 

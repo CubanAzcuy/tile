@@ -1,6 +1,4 @@
 import TileCore
-import TileNetwork
-import TileComposeCore
 import MetalComposeRuntime
 import MetalCompose
 

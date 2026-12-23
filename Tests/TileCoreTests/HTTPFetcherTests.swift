@@ -1,8 +1,7 @@
 import Foundation
-import TileCore
+@testable import TileCore
 import XCTest
 
-@testable import TileNetwork
 
 // MARK: - Mock NetworkClient
 

@@ -3,7 +3,6 @@ import Foundation
 import MetalComposeRuntime
 import MetalCompose
 import TileCore
-import TileComposeCore
 
 /// Coil 3's `AsyncImagePainter`: a `Painter` whose draw output is driven by an
 /// `AsyncImageController`. The active painter lives in `currentPainter` and is

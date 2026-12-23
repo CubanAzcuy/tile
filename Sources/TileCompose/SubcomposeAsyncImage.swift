@@ -3,7 +3,6 @@ import Foundation
 import MetalComposeRuntime
 import MetalCompose
 import TileCore
-import TileComposeCore
 
 /// The scope handed to `SubcomposeAsyncImage`'s content slots (Coil 3's
 /// `SubcomposeAsyncImageScope`).

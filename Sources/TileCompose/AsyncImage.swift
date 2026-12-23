@@ -3,7 +3,6 @@ import Foundation
 import MetalComposeRuntime
 import MetalCompose
 import TileCore
-import TileComposeCore
 
 /// Coil 3's `AsyncImage` for MetalCompose: loads `request` through the local or
 /// singleton `ImageLoader` and paints the result. Placeholder/error/fallback

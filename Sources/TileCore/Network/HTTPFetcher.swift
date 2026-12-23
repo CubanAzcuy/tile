@@ -1,5 +1,4 @@
 import Foundation
-import TileCore
 
 /// Retry policy for transient network failures and status codes.
 public struct RetryPolicy: Sendable {
