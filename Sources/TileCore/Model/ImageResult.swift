@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Errors surfaced by the pipeline.
 public enum TileError: Error, Sendable, Equatable {

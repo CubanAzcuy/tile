@@ -1,6 +1,10 @@
 #if canImport(ImageIO) && canImport(CoreGraphics)
 import CoreGraphics
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 import ImageIO
 
 /// Native Apple decoder: hardware-accelerated thumbnail downsampling, EXIF

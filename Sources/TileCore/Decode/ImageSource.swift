@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// The raw bytes a decoder consumes: either a file on disk (optionally backed
 /// by an open disk-cache snapshot) or an in-memory buffer.
@@ -39,10 +43,10 @@ public enum ImageSource: Sendable {
     public func peekHeader(count: Int) throws -> Data {
         switch self {
         case .memory(let data, _):
-            return data.prefix(count)
+            return Data(data.prefix(count))
         case .file(let url, let snapshot, _):
             if let snapshot {
-                return try snapshot.readData().prefix(count)
+                return Data(try snapshot.readData().prefix(count))
             }
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }

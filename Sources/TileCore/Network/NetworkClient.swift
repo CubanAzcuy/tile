@@ -1,6 +1,10 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
+#endif
 #endif
 
 /// An immutable description of a single HTTP request.
@@ -32,7 +36,7 @@ public struct NetworkResponse: Sendable {
 
     /// Case-insensitive header lookup.
     public func header(_ name: String) -> String? {
-        for (key, value) in headers where key.caseInsensitiveCompare(name) == .orderedSame {
+        for (key, value) in headers where key.lowercased() == name.lowercased() {
             return value
         }
         return nil
@@ -45,6 +49,14 @@ public protocol NetworkClient: Sendable {
     func execute(_ request: NetworkRequest) async throws -> NetworkResponse
 }
 
+/// A client that can write a successful body straight into a file, so a large picture isn't held in memory.
+public protocol StreamingNetworkClient: NetworkClient {
+    /// The file appears only when all of the body came; then the response's `body` is empty.
+    /// An unsuccessful status writes nothing and comes back with its body.
+    func download(_ request: NetworkRequest, to file: URL) async throws -> NetworkResponse
+}
+
+#if Foundation || !(os(Android) || os(Linux))
 /// `URLSession`-backed `NetworkClient` (Apple platforms, Linux, Windows via
 /// `FoundationNetworking`).
 public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
@@ -78,3 +90,7 @@ public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
         )
     }
 }
+
+/// The client used when none is given.
+public typealias PlatformNetworkClient = URLSessionNetworkClient
+#endif

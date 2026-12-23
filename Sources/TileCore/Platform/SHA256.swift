@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Pure-Swift SHA-256 (FIPS 180-4). No dependency on CryptoKit or any
 /// platform-specific CommonCrypto/OpenSSL, so it works on iOS, macOS,
@@ -90,7 +94,8 @@ public enum TileSHA256 {
 
     /// Lowercase hexadecimal digest of `data`.
     public static func hex(_ data: Data) -> String {
-        digest(data).map { String(format: "%02x", $0) }.joined()
+        let digits = Array("0123456789abcdef".utf8)
+        return String(decoding: digest(data).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
     }
 
     /// Lowercase hexadecimal digest of the UTF-8 encoding of `string`.

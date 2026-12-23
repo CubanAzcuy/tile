@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Tri-state cache policy (read / write) applied to each cache layer.
 public enum CachePolicy: String, Sendable, Hashable, CaseIterable {

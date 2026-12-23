@@ -1,4 +1,11 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
+#if !Foundation && os(Linux)
+import Glibc
+#endif
 
 /// Cross-platform default directories, used by the disk cache.
 public enum PlatformPaths {
@@ -23,6 +30,8 @@ public enum PlatformPaths {
         } else {
             base = fileManager.temporaryDirectory.appendingPathComponent("Tile", isDirectory: true)
         }
+        #elseif !Foundation && os(Android)
+        base = fileManager.temporaryDirectory.appendingPathComponent("Tile", isDirectory: true)    // the app's cache folder
         #elseif os(Windows)
         if let localAppData = ProcessInfo.processInfo.environment["LOCALAPPDATA"], !localAppData.isEmpty {
             base = URL(fileURLWithPath: localAppData, isDirectory: true)
@@ -31,7 +40,13 @@ public enum PlatformPaths {
             base = fileManager.temporaryDirectory.appendingPathComponent("Tile", isDirectory: true)
         }
         #else
+        #if !Foundation && os(Linux)
+        // ComposeFoundation's ProcessInfo has no environment.
+        var environment: [String: String] = [:]
+        for name in ["XDG_CACHE_HOME", "HOME"] { if let value = getenv(name) { environment[name] = String(cString: value) } }
+        #else
         let environment = ProcessInfo.processInfo.environment
+        #endif
         if let xdgCache = environment["XDG_CACHE_HOME"], !xdgCache.isEmpty {
             base = URL(fileURLWithPath: xdgCache, isDirectory: true)
                 .appendingPathComponent("Tile", isDirectory: true)

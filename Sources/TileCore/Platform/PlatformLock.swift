@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 #if canImport(Darwin)
 import os

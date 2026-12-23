@@ -169,7 +169,7 @@ final class AsyncImageControllerTests: XCTestCase {
 
     /// Runs the main run loop briefly so scheduled `@MainActor` work executes.
     private func pumpMain(seconds: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        RunLoop.main.run(until: .init(timeIntervalSinceNow: seconds))
     }
 
     func testLoadingThenSuccess() async {
@@ -382,7 +382,7 @@ final class CompositionIntegrationTests: XCTestCase {
         let deadline = Date().addingTimeInterval(0.5)
         while Date() < deadline {
             if case .success = capture.controller?.state.value { break }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            RunLoop.main.run(until: .init(timeIntervalSinceNow: 0.01))
         }
         if case .success(let result) = capture.controller?.state.value {
             XCTAssertEqual(result.dataSource, .memory)

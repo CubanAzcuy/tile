@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Options controlling how a decoder produces its output bitmap.
 public struct DecodeOptions: Sendable, Hashable {

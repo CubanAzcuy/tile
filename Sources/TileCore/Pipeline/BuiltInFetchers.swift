@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Maps `.urlString` data to `.url` (when a scheme is present) or to
 /// `.filePath` (when the string is a local path).
@@ -173,9 +177,9 @@ public struct DataURIFetcherFactory: FetcherFactory {
 
         var isBase64 = false
         var mediaType = String(metadata)
-        if let range = mediaType.range(of: ";base64", options: .caseInsensitive) {
+        if let start = mediaType.indices.first(where: { mediaType[$0...].lowercased().hasPrefix(";base64") }) {
             isBase64 = true
-            mediaType = String(mediaType[..<range.lowerBound])
+            mediaType = String(mediaType[..<start])
         }
         if mediaType.isEmpty { mediaType = "text/plain" }
 
@@ -185,7 +189,7 @@ public struct DataURIFetcherFactory: FetcherFactory {
             let sanitized = payload.filter { !$0.isWhitespace }
             data = Data(base64Encoded: String(sanitized))
         } else {
-            data = String(payload).removingPercentEncoding?.data(using: .utf8)
+            data = String(payload).removingPercentEncoding.map { Data($0.utf8) }
         }
         guard let data else { return nil }
         return DataURIFetcher(payload: data, mimeType: mediaType)

@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 @testable import TileCore
 import XCTest
 
@@ -184,7 +188,7 @@ final class HTTPFetcherTests: XCTestCase {
         let snapshot = try diskCache.openSnapshot(key: key)
         XCTAssertEqual(try snapshot?.readData(), tinyPNG)
         let metadata = try XCTUnwrap(try snapshot?.readMetadata())
-        let parsed = try JSONDecoder().decode(CachedHTTPMetadata.self, from: metadata)
+        let parsed = try XCTUnwrap(CachedHTTPMetadata(json: metadata))
         XCTAssertTrue(parsed.isFresh())
         snapshot?.close()
     }

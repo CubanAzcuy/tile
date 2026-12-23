@@ -1,5 +1,9 @@
 #if canImport(UIKit) || os(Android)
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 import MetalComposeRuntime
 import MetalCompose
 import TileCore

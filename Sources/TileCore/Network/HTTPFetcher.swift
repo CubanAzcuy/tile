@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Retry policy for transient network failures and status codes.
 public struct RetryPolicy: Sendable {
@@ -94,13 +98,26 @@ public struct HTTPFetcher: Fetcher {
         }
         let networkRequest = NetworkRequest(url: url, method: "GET", headers: requestHeaders)
 
+        // A client that streams writes the body to a file in the cache folder, which then moves into its entry.
+        var streaming: (client: any StreamingNetworkClient, file: URL)?
+        if let client = client as? any StreamingNetworkClient, let key = diskCacheKey, let diskCache = imageLoader.diskCache,
+           request.diskCachePolicy.writeEnabled {
+            let name = "\(TileSHA256.hex(key)).\(UInt64.random(in: .min ... .max)).download"
+            streaming = (client, diskCache.directory.appendingPathComponent(name))
+        }
+        defer { if let file = streaming?.file { try? FileManager.default.removeItem(at: file) } }
+
         var response: NetworkResponse
         var attempt = 0
         while true {
             attempt += 1
             try Task.checkCancellation()
             do {
-                response = try await client.execute(networkRequest)
+                if let streaming {
+                    response = try await streaming.client.download(networkRequest, to: streaming.file)
+                } else {
+                    response = try await client.execute(networkRequest)
+                }
             } catch is CancellationError {
                 throw TileError.cancelled
             } catch {
@@ -144,6 +161,7 @@ public struct HTTPFetcher: Fetcher {
         }
 
         let control = CacheControl.parse(response.header("Cache-Control"))
+        let staged = streaming.map(\.file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         if let key = diskCacheKey, let diskCache = imageLoader.diskCache,
            request.diskCachePolicy.writeEnabled, !control.noStore {
             let metadata = CachedHTTPMetadata(
@@ -151,10 +169,10 @@ public struct HTTPFetcher: Fetcher {
                 headers: response.headers,
                 receivedAt: response.receivedAt
             )
-            let metadataJSON = (try? JSONEncoder().encode(metadata)) ?? Data()
+            let metadataJSON = metadata.jsonData()
             if let editor = try? diskCache.openEditor(key: key) {
                 do {
-                    try editor.writeData(response.body)
+                    if let staged { try editor.moveData(from: staged) } else { try editor.writeData(response.body) }
                     try editor.writeMetadata(metadataJSON)
                     if let newSnapshot = try editor.commitAndOpenSnapshot() {
                         return .source(
@@ -171,11 +189,18 @@ public struct HTTPFetcher: Fetcher {
         }
 
         // Disk cache unavailable, disabled, or `no-store`: memory source.
-        return .source(.memory(response.body, mimeType: mimeType), mimeType: mimeType, dataSource: .network)
+        var body = response.body
+        if let staged, let data = try? Data(contentsOf: staged) {
+            body = data
+        } else if body.isEmpty && streaming != nil {
+            // The file went into an entry that then failed to commit: ask once more.
+            body = try await client.execute(networkRequest).body
+        }
+        return .source(.memory(body, mimeType: mimeType), mimeType: mimeType, dataSource: .network)
     }
 
     private func retryDelay(_ attempt: Int) async throws {
-        let delay = retryPolicy.baseDelay * pow(2.0, Double(attempt - 1))
+        let delay = retryPolicy.baseDelay * Double(sign: .plus, exponent: attempt - 1, significand: 1)
         do {
             try await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
         } catch {
@@ -185,7 +210,7 @@ public struct HTTPFetcher: Fetcher {
 
     private func decodeMetadata(_ snapshot: DiskCacheSnapshot) -> CachedHTTPMetadata? {
         guard let metadataData = try? snapshot.readMetadata(), !metadataData.isEmpty else { return nil }
-        return try? JSONDecoder().decode(CachedHTTPMetadata.self, from: metadataData)
+        return CachedHTTPMetadata(json: metadataData)
     }
 
     /// Snapshots are read-only handles, so refreshed `304` metadata is written
@@ -197,7 +222,7 @@ public struct HTTPFetcher: Fetcher {
         diskCache: (any DiskCache)?
     ) {
         guard let key, let diskCache else { return }
-        let metadataJSON = (try? JSONEncoder().encode(metadata)) ?? Data()
+        let metadataJSON = metadata.jsonData()
         guard let editor = try? diskCache.openEditor(key: key) else { return }
         do {
             try editor.writeData(payload)
@@ -215,7 +240,7 @@ public final class HTTPFetcherFactory: FetcherFactory, @unchecked Sendable {
     private let client: any NetworkClient
     private let retryPolicy: RetryPolicy
 
-    public init(client: any NetworkClient = URLSessionNetworkClient(), retryPolicy: RetryPolicy = RetryPolicy()) {
+    public init(client: any NetworkClient = PlatformNetworkClient(), retryPolicy: RetryPolicy = RetryPolicy()) {
         self.client = client
         self.retryPolicy = retryPolicy
     }
@@ -245,7 +270,7 @@ public final class HTTPFetcherFactory: FetcherFactory, @unchecked Sendable {
 public extension ComponentRegistry.Builder {
     @discardableResult
     func addNetwork(
-        client: any NetworkClient = URLSessionNetworkClient(),
+        client: any NetworkClient = PlatformNetworkClient(),
         retryPolicy: RetryPolicy = RetryPolicy()
     ) -> ComponentRegistry.Builder {
         add(fetcherFactory: HTTPFetcherFactory(client: client, retryPolicy: retryPolicy))

@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// The payload a request loads: a URL, file path, raw data, a reference to
 /// an already-loaded image, or a custom fetcher key.

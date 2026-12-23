@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Identity of an entry in the memory cache: a logical key plus optional
 /// string extras that further disambiguate it.

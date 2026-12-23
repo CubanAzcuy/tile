@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// Rewrites request data before cache-key computation (Coil 3 `Mapper`).
 /// Return `nil` to pass the data through untouched.

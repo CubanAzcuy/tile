@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// RFC 9111 `Cache-Control` directive subset relevant to Tile.
 public struct CacheControl: Sendable, Equatable {
@@ -22,17 +26,24 @@ public struct CacheControl: Sendable, Equatable {
         self.staleWhileRevalidate = staleWhileRevalidate
     }
 
+    private static func trim(_ s: Substring, _ drop: (Character) -> Bool) -> String {
+        var s = s
+        while let first = s.first, drop(first) { s.removeFirst() }
+        while let last = s.last, drop(last) { s.removeLast() }
+        return String(s)
+    }
+
     /// Parses a `Cache-Control` header value; unknown directives are ignored.
     public static func parse(_ headerValue: String?) -> CacheControl {
         guard let headerValue else { return CacheControl() }
         var result = CacheControl()
         for rawDirective in headerValue.split(separator: ",") {
-            let directive = rawDirective.trimmingCharacters(in: .whitespaces)
+            let directive = trim(rawDirective) { $0.isWhitespace }
             guard !directive.isEmpty else { continue }
             let parts = directive.split(separator: "=", maxSplits: 1)
-            let name = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
+            let name = trim(parts[0]) { $0.isWhitespace }.lowercased()
             let value = parts.count > 1
-                ? parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+                ? trim(parts[1]) { $0 == " " || $0 == "\"" }
                 : nil
             switch name {
             case "no-cache":
@@ -57,6 +68,7 @@ public struct CacheControl: Sendable, Equatable {
     }
 }
 
+#if Foundation || !(os(Android) || os(Linux))
 // MARK: - HTTP-date parsing
 
 /// Strict-ish RFC 9110 HTTP-date parsing (`IMF-fixdate` plus the two
@@ -89,6 +101,7 @@ enum HTTPDateParser {
         return formatter.string(from: date)
     }
 }
+#endif
 
 // MARK: - CachedHTTPMetadata
 
@@ -111,7 +124,7 @@ public struct CachedHTTPMetadata: Codable, Sendable {
 
     /// Case-insensitive header lookup.
     public func header(_ name: String) -> String? {
-        for (key, value) in headers where key.caseInsensitiveCompare(name) == .orderedSame {
+        for (key, value) in headers where key.lowercased() == name.lowercased() {
             return value
         }
         return nil
@@ -151,7 +164,7 @@ public struct CachedHTTPMetadata: Codable, Sendable {
         var merged = headers
         for (key, value) in with304Headers {
             // Header names ignore case: the old value must not stay next to the new one.
-            for old in merged.keys where old.caseInsensitiveCompare(key) == .orderedSame { merged[old] = nil }
+            for old in merged.keys where old.lowercased() == key.lowercased() { merged[old] = nil }
             merged[key] = value
         }
         return CachedHTTPMetadata(

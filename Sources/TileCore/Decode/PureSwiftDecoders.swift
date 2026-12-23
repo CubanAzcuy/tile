@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 // Pure-Swift decoders for formats ImageIO does not cover on every platform:
 // BMP, PPM (Netpbm), PNG (full inflate + unfilter) and GIF (LZW + frames).

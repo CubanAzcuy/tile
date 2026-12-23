@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// A single resolved dimension: concrete pixels, or undefined (use the
 /// source's original size along this axis).

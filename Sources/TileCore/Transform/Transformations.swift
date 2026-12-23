@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 // Built-in pure-Swift RGBA8 transformations. All of them are deterministic,
 // `Sendable` value types working on premultiplied RGBA8 pixels, so they

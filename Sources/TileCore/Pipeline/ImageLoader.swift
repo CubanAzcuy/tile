@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// The image loading pipeline entry point.
 public protocol ImageLoader: AnyObject, Sendable {

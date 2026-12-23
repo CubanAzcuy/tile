@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 import TileCore
 
 private final class SizeWaiter: @unchecked Sendable {

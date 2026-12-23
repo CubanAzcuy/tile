@@ -1,4 +1,8 @@
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 
 /// A read-only handle on a cached entry. Snapshots are reference counted:
 /// while any snapshot is open the entry cannot be edited or evicted.
@@ -96,6 +100,21 @@ public final class DiskCacheEditor: @unchecked Sendable {
         lock.withLock {
             wroteMetadata = true
             metadataBytes = Int64(data.count)
+        }
+    }
+
+    /// Takes a finished file as the payload, as `writeData` does with bytes.
+    func moveData(from file: URL) throws {
+        let size = try FileManager.default.attributesOfItem(atPath: file.path)[.size]
+        try? FileManager.default.removeItem(at: temporaryDataURL)
+        try FileManager.default.moveItem(at: file, to: temporaryDataURL)
+        lock.withLock {
+            wroteData = true
+            #if !Foundation && (os(Android) || os(Linux))
+            dataBytes = size as? Int64 ?? 0
+            #else
+            dataBytes = (size as? NSNumber)?.int64Value ?? 0
+            #endif
         }
     }
 
@@ -354,7 +373,12 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         let fileManager = FileManager.default
         lock.withLock {
             entries.removeAll()
-            for url in directoryContents(fileManager: fileManager) where url.pathExtension == "0" {
+            let files = directoryContents(fileManager: fileManager)
+            // Downloads that were cut off when the app stopped.
+            for url in files where url.pathExtension == "download" || url.pathExtension.hasPrefix("part-") {
+                try? fileManager.removeItem(at: url)
+            }
+            for url in files where url.pathExtension == "0" {
                 let name = url.deletingPathExtension().lastPathComponent
                 var entry = Entry()
                 if let attributes = try? fileManager.attributesOfItem(atPath: url.path) {
@@ -373,7 +397,9 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     private func fileSize(_ attributes: [FileAttributeKey: Any]) -> Int64 {
         switch attributes[.size] {
+        #if Foundation || !(os(Android) || os(Linux))
         case let number as NSNumber: return number.int64Value
+        #endif
         case let int as Int64: return int
         case let int as Int: return Int64(int)
         default: return 0

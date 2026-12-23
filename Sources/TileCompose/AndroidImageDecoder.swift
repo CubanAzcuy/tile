@@ -1,6 +1,10 @@
 #if os(Android)
 import Android
+#if !Foundation && (os(Android) || os(Linux))
+import ComposeFoundation
+#else
 import Foundation
+#endif
 import TileCore
 import MetalCompose
 
