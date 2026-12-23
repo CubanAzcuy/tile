@@ -4,6 +4,10 @@ import Foundation
 import os
 #elseif os(Windows)
 import WinSDK
+#elseif canImport(Android)
+import Android
+#elseif canImport(Musl)
+import Musl
 #else
 import Glibc
 #endif

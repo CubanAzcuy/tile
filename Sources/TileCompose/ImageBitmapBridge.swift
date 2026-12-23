@@ -13,8 +13,7 @@ public extension TileImage {
     ///
     /// - On Apple: zero-duplicate path through `BitmapImage.makeCGImage()`;
     ///   `AnimatedTileImage` converts its first frame.
-    /// - On Android: allocates a blank `ImageBitmap(width:height:)` placeholder
-    ///   canvas of the source's dimensions.
+    /// - On Android: copies the pixels into an Android bitmap, colours premultiplied.
     func toMetalComposeBitmap() -> ImageBitmap? {
         #if canImport(UIKit)
         let bitmap: BitmapImage
@@ -29,7 +28,37 @@ public extension TileImage {
         guard let cgImage = bitmap.makeCGImage() else { return nil }
         return ImageBitmap(cgImage: cgImage, density: CGFloat(max(bitmap.density, 0.01)))
         #else
-        return ImageBitmap(width: width, height: height)
+        if let ready = self as? AndroidTileImage { return ready.bitmap }
+        let source: BitmapImage? = (self as? AnimatedTileImage)?.frames.first?.image ?? (self as? BitmapImage)
+        guard let b = source else { return nil }
+        // Android draws premultiplied colours.
+        let float = b.format == .rgba16Float
+        var pixels = b.pixels
+        if b.hasAlpha, b.format != .rgba8Premultiplied {
+            pixels.withUnsafeMutableBytes { raw in
+                for y in 0..<b.height {
+                    let row = y * b.bytesPerRow
+                    for x in 0..<b.width {
+                        if float {
+                            let i = row + x * 8, alpha = Float16(bitPattern: raw.loadUnaligned(fromByteOffset: i + 6, as: UInt16.self))
+                            guard alpha != 1 else { continue }
+                            for c in 0..<3 {
+                                let v = Float16(bitPattern: raw.loadUnaligned(fromByteOffset: i + c * 2, as: UInt16.self))
+                                raw.storeBytes(of: (v * alpha).bitPattern, toByteOffset: i + c * 2, as: UInt16.self)
+                            }
+                        } else {
+                            let i = row + x * 4, alpha = UInt32(raw[i + 3])
+                            guard alpha != 255 else { continue }
+                            for c in 0..<3 { raw[i + c] = UInt8((UInt32(raw[i + c]) * alpha + 127) / 255) }
+                        }
+                    }
+                }
+            }
+        }
+        return pixels.withUnsafeBytes {
+            ImageBitmap(rgba: $0, width: b.width, height: b.height, bytesPerRow: b.bytesPerRow, config: float ? .f16 : .argb8888,
+                        hasAlpha: b.hasAlpha, isDisplayP3: b.colorSpace == .displayP3, density: b.density == 1 ? nil : CGFloat(max(b.density, 0.01)))   // nil: a pixel is a pixel of the screen
+        }
         #endif
     }
 

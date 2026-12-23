@@ -45,6 +45,12 @@ public protocol TileImage: AnyObject, Sendable {
     var density: Double { get }
     /// Whether the image contains an alpha channel.
     var hasAlpha: Bool { get }
+    /// The pixels in memory, which transformations need. `nil` when the image has none to give.
+    func toBitmapImage() -> BitmapImage?
+}
+
+public extension TileImage {
+    func toBitmapImage() -> BitmapImage? { self as? BitmapImage }
 }
 
 /// A CPU-backed RGBA bitmap owned by `Tile`.

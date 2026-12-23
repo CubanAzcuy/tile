@@ -45,11 +45,12 @@ public func SubcomposeAsyncImage(
         // `ConstraintsSizeResolver` from layout measurement.
         let resolver = remember(file: file, line: line, column: column) { ConstraintsSizeResolver() }
         effectiveRequest = request.size(resolver)
-        m = m.onSizeChanged(file: file, line: line, column: column) { size in
-            resolver.setConstraints(
-                width: Int(size.width.rounded()),
-                height: Int(size.height.rounded())
-            )
+        effectiveRequest = effectiveRequest.scale(contentScale.requestScale)
+        let density = LocalDensity.current.density
+        m = m.layout(file: file, line: line, column: column) { measurable, constraints in
+            resolver.setConstraints(constraints, density: density)
+            let p = measurable.measure(constraints)
+            return MetalCompose.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
         }
     }
     let painter = rememberAsyncImagePainter(

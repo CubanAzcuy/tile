@@ -20,7 +20,7 @@ public enum SingletonImageLoader {
     public static func get() -> any ImageLoader {
         box.lock.withLock {
             if let loader = box.loader { return loader }
-            let created = ImageLoaderBuilder().build()
+            let created = ImageLoaderBuilder().platformDefaults().build()
             box.loader = created
             return created
         }
@@ -49,6 +49,21 @@ public enum SingletonImageLoader {
         box.lock.withLock {
             box.loader = nil
         }
+    }
+}
+
+public extension ImageLoaderBuilder {
+    /// What an app on this platform wants by default. On Android: the system's decoders (JPEG, WebP, HEIF, AVIF) and a
+    /// disk cache in the app's cache folder. Elsewhere it changes nothing.
+    @discardableResult
+    func platformDefaults() -> ImageLoaderBuilder {
+        #if os(Android)
+        addDecoder(AndroidImageDecoderFactory())
+        if diskCache == nil, let folder = androidCacheFolder() {
+            diskCache(RealDiskCache(directory: folder.appendingPathComponent("tile_images")))
+        }
+        #endif
+        return self
     }
 }
 

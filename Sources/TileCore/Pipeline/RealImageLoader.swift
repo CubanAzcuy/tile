@@ -259,10 +259,10 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
 
     public func memoryCacheHit(for request: ImageRequest) -> SuccessResult? {
         // Synchronous fast path: the size resolver cannot be awaited, so
-        // cache keys are computed against the original size. This matches
-        // requests with no size constraint exactly, which is the common
-        // composable warm-cache case.
-        lookupMemoryCache(request: request, size: .original)
+        // only a fixed size is known here. An image that was made smaller while
+        // decoding is left to the asynchronous path, which knows whether it is
+        // large enough.
+        lookupMemoryCache(request: request, size: (request.sizeResolver as? FixedSizeResolver)?.size ?? .original)
     }
 
     public func shutdown() {
@@ -280,14 +280,14 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
         }
         let keys = cacheKeys(for: request, size: size)
         guard let mck = keys.mck else { return nil }
-        guard let entry = cache[mck] else { return nil }
+        guard let entry = cache[mck], entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) else { return nil }
         return SuccessResult(
             image: entry.image,
             request: request,
             dataSource: .memoryCache,
             memoryCacheKey: mck,
             diskCacheKey: keys.dck,
-            isSampled: false,
+            isSampled: entry.isSampled,
             isPlaceholderCached: true
         )
     }
@@ -346,14 +346,15 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             let memoryPolicy = effectivePolicy(request.memoryCachePolicy, default: defaultMemoryCachePolicy)
 
             // Re-check the memory cache to close the lookup/coalesce race.
-            if memoryPolicy.readEnabled, let mck, let cache = memoryCache, let entry = cache[mck] {
+            if memoryPolicy.readEnabled, let mck, let cache = memoryCache, let entry = cache[mck],
+               entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) {
                 return .success(SuccessResult(
                     image: entry.image,
                     request: request,
                     dataSource: .memoryCache,
                     memoryCacheKey: mck,
                     diskCacheKey: dck,
-                    isSampled: false,
+                    isSampled: entry.isSampled,
                     isPlaceholderCached: true
                 ))
             }
@@ -389,7 +390,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
                 dataSource = origin
             }
 
-            var bitmap = image as? BitmapImage
+            var bitmap = request.transformations.isEmpty ? nil : image.toBitmapImage()
             for transformation in request.transformations {
                 if let current = bitmap {
                     bitmap = try await transformation.transform(current, size: size)
@@ -398,7 +399,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             let finalImage: any TileImage = bitmap ?? image
 
             if memoryPolicy.writeEnabled, finalImage.isShareable, let mck, let cache = memoryCache {
-                cache[mck] = MemoryCacheEntry(image: finalImage)
+                cache[mck] = MemoryCacheEntry(image: finalImage, extras: isSampled ? [MemoryCacheEntry.sampledKey: "1"] : [:])
             }
             return .success(SuccessResult(
                 image: finalImage,
@@ -462,6 +463,7 @@ public final class ImageLoaderBuilder {
     public var defaultNetworkCachePolicy = CachePolicy.enabled
 
     private var usesDefaultComponents = true
+    private var platformDecoders: [any ImageDecoderFactory] = []
 
     public init() {
         self.memoryCache = RealMemoryCache()
@@ -477,6 +479,13 @@ public final class ImageLoaderBuilder {
     @discardableResult
     public func diskCache(_ cache: (any DiskCache)?) -> ImageLoaderBuilder {
         self.diskCache = cache
+        return self
+    }
+
+    /// Adds a decoder that is asked before the built-in ones. Has no effect together with `components(_:)`.
+    @discardableResult
+    public func addDecoder(_ factory: any ImageDecoderFactory) -> ImageLoaderBuilder {
+        platformDecoders.append(factory)
         return self
     }
 
@@ -528,6 +537,8 @@ public final class ImageLoaderBuilder {
                 .add(fetcherFactory: DataURIFetcherFactory())
                 .add(fetcherFactory: DataFetcherFactory())
                 .add(fetcherFactory: FileFetcherFactory())
+                .addNetwork()
+            for factory in platformDecoders { builder = builder.add(decoderFactory: factory) }
             #if canImport(ImageIO) && canImport(CoreGraphics)
             builder = builder.add(decoderFactory: ImageIODecoderFactory())
             #endif

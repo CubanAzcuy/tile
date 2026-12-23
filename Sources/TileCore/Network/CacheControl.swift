@@ -150,7 +150,9 @@ public struct CachedHTTPMetadata: Codable, Sendable {
     public func merged(with304Headers: [String: String], receivedAt: Date) -> CachedHTTPMetadata {
         var merged = headers
         for (key, value) in with304Headers {
-            merged[key.lowercased()] = value
+            // Header names ignore case: the old value must not stay next to the new one.
+            for old in merged.keys where old.caseInsensitiveCompare(key) == .orderedSame { merged[old] = nil }
+            merged[key] = value
         }
         return CachedHTTPMetadata(
             statusCode: statusCode,

@@ -316,6 +316,35 @@ final class PipelineTests: XCTestCase {
         loader.shutdown()
     }
 
+    // MARK: Sizes in the memory cache
+
+    /// A thumbnail that is in memory must not be handed out for a larger request, and a larger image serves a smaller one.
+    func testSampledImageIsNotReusedForLargerSize() async {
+        var ppm = Data("P6\n64 64\n255\n".utf8)
+        ppm.append(Data(repeating: 90, count: 64 * 64 * 3))
+        let loader = ImageLoaderBuilder().build()
+        func load(_ side: Int?) async -> SuccessResult? {
+            let request = ImageRequest(urlString: "data:image/x-portable-pixmap;base64,\(ppm.base64EncodedString())")
+            return await loader.execute(side.map { request.size(FixedSizeResolver(size: .fixed($0, $0))) } ?? request).success
+        }
+        let small = await load(16), again = await load(16), large = await load(48), smaller = await load(20), full = await load(nil)
+        XCTAssertEqual(small?.image.width, 16)
+        XCTAssertEqual(again?.dataSource, .memoryCache)
+        XCTAssertEqual(large?.image.width, 48)
+        XCTAssertEqual(smaller?.dataSource, .memoryCache)
+        XCTAssertEqual(full?.image.width, 64)
+        loader.shutdown()
+    }
+
+    func testDefaultLoaderCanFetchFromTheNetwork() {
+        let loader = ImageLoaderBuilder().build()
+        let fetchers = loader.components.fetcherFactories.compactMap {
+            $0.create(data: .url(URL(string: "https://example.com/a.png")!), options: DecodeOptions(), imageLoader: loader)
+        }
+        XCTAssertEqual(fetchers.count, 1)
+        loader.shutdown()
+    }
+
     // MARK: Built-in fetchers, end to end
 
     func testDataURIFetcherEndToEndWithPPM() async {

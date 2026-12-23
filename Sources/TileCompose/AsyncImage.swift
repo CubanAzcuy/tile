@@ -11,7 +11,7 @@ import TileCore
 ///
 /// When the request has no explicit size (the default `FixedSizeResolver(.original)`)
 /// and `contentScale != .none`, a remembered `ConstraintsSizeResolver` is wired
-/// through `modifier.onSizeChanged`, so the image decodes at the laid-out size.
+/// through the layout, so the image decodes at the pixels it is shown with.
 public func AsyncImage(
     request: ImageRequest,
     contentDescription: String?,
@@ -39,11 +39,12 @@ public func AsyncImage(
         // `ConstraintsSizeResolver` from layout measurement.
         let resolver = remember(file: file, line: line, column: column) { ConstraintsSizeResolver() }
         effectiveRequest = request.size(resolver)
-        m = m.onSizeChanged(file: file, line: line, column: column) { size in
-            resolver.setConstraints(
-                width: Int(size.width.rounded()),
-                height: Int(size.height.rounded())
-            )
+        effectiveRequest = effectiveRequest.scale(contentScale.requestScale)
+        let density = LocalDensity.current.density
+        m = m.layout(file: file, line: line, column: column) { measurable, constraints in
+            resolver.setConstraints(constraints, density: density)
+            let p = measurable.measure(constraints)
+            return MetalCompose.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
         }
     }
     let painter = rememberAsyncImagePainter(
@@ -155,4 +156,19 @@ public func AsyncImage(
     )
 }
 
+
+extension ConstraintsSizeResolver {
+    /// Coil's `ConstraintsSizeResolver.measure`: the room there is, in pixels. A side without a limit follows the picture.
+    func setConstraints(_ c: Constraints, density: CGFloat) {
+        func pixels(_ limit: CGFloat) -> Int? { limit.isFinite && limit < 100_000 ? Int((limit * density).rounded()) : nil }
+        let w = pixels(c.maxWidth), h = pixels(c.maxHeight)
+        if w == 0 || h == 0 { return }      // nothing to see yet
+        setConstraints(width: w, height: h)
+    }
+}
+
+extension ContentScale {
+    /// Coil's `ContentScale.toScale()`: only what stays inside its box may be decoded to fit inside it.
+    var requestScale: TileCore.Scale { self == .fit || self == .inside ? .fit : .fill }
+}
 #endif

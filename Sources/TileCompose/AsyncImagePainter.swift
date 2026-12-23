@@ -20,6 +20,8 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     private let filterQuality: FilterQuality
     private let crossfadeMillis: Int
     private var crossfadeTask: Task<Void, Never>?
+    private var conversion: Task<Void, Never>?
+    private var animation: AnimatedImagePainter?
 
     public init(
         placeholder: Painter? = nil,
@@ -72,6 +74,7 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
 
     @MainActor
     private func apply(_ newState: AsyncImageLoadState) {
+        cancelResult()          // a result of the request before this one must not appear any more
         switch newState {
         case .empty:
             cancelCrossfade()
@@ -83,34 +86,42 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
             cancelCrossfade()
             currentPainter.value = errorPainter ?? fallback
         case .success(let result):
-            let fromCache = result.dataSource == .memoryCache
-            let task = Task { @MainActor [weak self] in
-                guard let self else { return }
-                // Cache hits convert synchronously so frame-0 rendering has no
-                // async gap; fetched images decode + upload off the main thread.
-                let bitmap = fromCache
-                    ? result.image.toMetalComposeBitmap()
-                    : await result.image.prepareMetalComposeBitmap()
-                guard let bitmap else {
-                    self.currentPainter.value = self.fallback
-                    return
-                }
-                let target = BitmapPainter(bitmap, filterQuality: self.filterQuality)
-                if self.crossfadeMillis > 0, !fromCache,
-                   let previous = self.currentPainter.untrackedValue, !(previous is CrossfadePainter) {
-                    self.startCrossfade(from: previous, to: target)
-                } else {
-                    self.cancelCrossfade()
-                    self.currentPainter.value = target
+            // Cache hits convert synchronously so frame-0 rendering has no async gap; fetched images convert and upload
+            // off the main thread.
+            if result.dataSource == .memoryCache {
+                show(result.image, result.image.toMetalComposeBitmap(), fade: false)
+            } else {
+                conversion = Task { @MainActor [weak self] in
+                    let bitmap = await result.image.prepareMetalComposeBitmap()
+                    if !Task.isCancelled { self?.show(result.image, bitmap, fade: true) }
                 }
             }
-            _ = task
+        }
+    }
+
+    @MainActor
+    private func show(_ image: any TileImage, _ bitmap: ImageBitmap?, fade: Bool) {
+        guard let bitmap else { currentPainter.value = fallback; return }
+        let target: Painter
+        if let animated = image as? AnimatedTileImage, animated.frames.count > 1 {
+            let player = AnimatedImagePainter(animated, first: bitmap, filterQuality: filterQuality)
+            animation = player
+            player.play()
+            target = player
+        } else {
+            target = BitmapPainter(bitmap, filterQuality: filterQuality)
+        }
+        if fade, crossfadeMillis > 0, let previous = currentPainter.untrackedValue, !(previous is CrossfadePainter) {
+            startCrossfade(from: previous, to: target)
+        } else {
+            cancelCrossfade()
+            currentPainter.value = target
         }
     }
 
     /// Animates `progress` 0 → 1 with `withFrameNanos()`, so the crossfade
     /// invalidates only the draw phase.
-    private func startCrossfade(from: Painter, to: Painter) {
+    @MainActor private func startCrossfade(from: Painter, to: Painter) {
         cancelCrossfade()
         let progress = mutableStateOf(CGFloat(0))
         currentPainter.value = CrossfadePainter(start: from, end: to, progress: progress)
@@ -132,6 +143,14 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
         crossfadeTask = task
     }
 
+    /// Stops the picture that is being made ready, and the one that is playing.
+    private func cancelResult() {
+        conversion?.cancel()
+        conversion = nil
+        animation?.stop()
+        animation = nil
+    }
+
     private func cancelCrossfade() {
         crossfadeTask?.cancel()
         crossfadeTask = nil
@@ -140,7 +159,8 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     // MARK: Painter
 
     public override var intrinsicSize: CGSize {
-        currentPainter.untrackedValue?.intrinsicSize ?? Painter.unspecifiedSize
+        // Read while measuring: an image without a size of its own is measured again when the picture is there.
+        currentPainter.value?.intrinsicSize ?? Painter.unspecifiedSize
     }
 
     public override func onDraw(_ scope: DrawScope) {
@@ -157,11 +177,13 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     }
 
     public func onForgotten() {
+        cancelResult()
         cancelCrossfade()
         controller.onForgotten()
     }
 
     public func onAbandoned() {
+        cancelResult()
         cancelCrossfade()
         controller.onAbandoned()
     }

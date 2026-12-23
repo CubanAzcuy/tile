@@ -24,6 +24,18 @@ public struct MemoryCacheEntry: Sendable {
 
     /// The image's memory footprint, used for cache accounting.
     public var byteCount: Int { image.byteCount }
+
+    static let sampledKey = "tile.sampled"
+    /// Whether the image was made smaller than its source while decoding.
+    var isSampled: Bool { extras[Self.sampledKey] != nil }
+
+    /// Coil's `MemoryCacheService.isCacheValueValid`: a thumbnail must not be stretched to fill a larger request.
+    func isLargeEnough(for size: ImageSize, scale: Scale, precision: Precision) -> Bool {
+        guard isSampled else { return true }
+        guard let wanted = BitmapResampler.resolvedSize(for: size, sourceWidth: image.width, sourceHeight: image.height, scale: scale, precision: precision),
+              let w = wanted.width.pixelValue, let h = wanted.height.pixelValue else { return false }
+        return w <= image.width + 1 && h <= image.height + 1        // one pixel for rounding
+    }
 }
 
 /// A two-tier memory cache: strong LRU plus weak references.

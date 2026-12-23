@@ -1,0 +1,65 @@
+#if os(Android)
+import Android
+import Foundation
+import TileCore
+import MetalCompose
+
+/// A picture that is already an Android bitmap.
+public final class AndroidTileImage: TileImage, @unchecked Sendable {
+    public let bitmap: ImageBitmap
+    public let density: Double = 1
+    public let isShareable = true
+    public init(_ bitmap: ImageBitmap) { self.bitmap = bitmap }
+    public var width: Int { bitmap.width }
+    public var height: Int { bitmap.height }
+    public var byteCount: Int { bitmap.width * bitmap.height * 4 }
+    public var hasAlpha: Bool { bitmap.hasAlpha }
+
+    public func toBitmapImage() -> BitmapImage? {
+        var argb: [UInt32] = []
+        bitmap.readPixels(&argb)
+        guard argb.count == width * height else { return nil }
+        var pixels = Data(count: argb.count * 4)
+        pixels.withUnsafeMutableBytes { out in
+            for (i, p) in argb.enumerated() {
+                let a = p >> 24
+                func c(_ shift: UInt32) -> UInt8 { UInt8((((p >> shift) & 255) * a + 127) / 255) }   // Tile's pixels are premultiplied
+                out[i * 4] = c(16); out[i * 4 + 1] = c(8); out[i * 4 + 2] = c(0); out[i * 4 + 3] = UInt8(a)
+            }
+        }
+        return BitmapImage(width: width, height: height, hasAlpha: hasAlpha, pixels: pixels)
+    }
+}
+
+/// Android's own decoding: JPEG, PNG, WebP, HEIF and AVIF, turned as the EXIF data says, and made
+/// smaller while decoding.
+public final class AndroidImageDecoderFactory: ImageDecoderFactory, Sendable {
+    public init() {}
+    public func create(source: ImageSource, options: DecodeOptions) -> (any ImageDecoder)? { Decoder(source: source, options: options) }
+
+    private struct Decoder: ImageDecoder {
+        let source: ImageSource, options: DecodeOptions
+        func decode() async throws -> DecodeResult {
+            let data = [UInt8](try source.readData()), w = options.size.width.pixelValue, h = options.size.height.pixelValue
+
+            // Tile's own decoder gives every frame of a GIF, and Android's below only the first.
+            if data.starts(with: Array("GIF8".utf8)), let gif = GIFDecoderFactory().create(source: source, options: options), let frames = try? await gif.decode() { return frames }
+            let fit: ImageBitmap.DecodeFit = options.precision == .exact ? .exact : options.scale == .fill ? .cover : .inside
+            guard let bitmap = await ImageBitmap.decode(data, width: w, height: h, fit: fit) else {
+                if data.starts(with: [0x50, 0x36]), let ppm = PPMDecoderFactory().create(source: source, options: options) { return try await ppm.decode() }
+                throw TileError.decodeFailed("Android could not read this picture")
+            }
+            return DecodeResult(image: AndroidTileImage(bitmap), isSampled: bitmap.width == w || bitmap.height == h)
+        }
+    }
+}
+
+/// `Context.getCacheDir()`, found without a Context: the process is named after the app's package.
+func androidCacheFolder() -> URL? {
+    guard let raw = FileManager.default.contents(atPath: "/proc/self/cmdline") else { return nil }
+    let process = String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+    guard let package = process.split(separator: ":").first, package.contains(".") else { return nil }
+    let folder = "/data/user/\(getuid() / 100_000)/\(package)/cache"
+    return FileManager.default.isWritableFile(atPath: folder) ? URL(fileURLWithPath: folder, isDirectory: true) : nil
+}
+#endif
