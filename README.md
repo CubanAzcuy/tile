@@ -48,10 +48,11 @@ let loader = ImageLoaderBuilder()
 
 ## Build and test
 
-Tile looks for the core library in `../swift-multiplatform`, or where `SWIFT_MULTIPLATFORM_PATH` says.
+To work on several of these repos at once, put them side by side under their own names and set `SWIFT_MULTIPLATFORM_LOCAL` to that folder. Without it the
+neighbours come from GitHub.
 
 ```
-SWIFT_MULTIPLATFORM_PATH=/path/to/swift-multiplatform swift test
+swift test
 ```
 
 On Android and Linux, `COMPOSE_FOUNDATION=0` builds it without Foundation, which keeps an app much smaller. The app's build tools set it by themselves.
