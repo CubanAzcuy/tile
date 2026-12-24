@@ -1,5 +1,9 @@
+#if os(Android) || os(Linux)
 #if os(Android)
 import Android
+#else
+import Glibc
+#endif
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
@@ -60,10 +64,14 @@ public final class AndroidImageDecoderFactory: ImageDecoderFactory, Sendable {
 
 /// `Context.getCacheDir()`, found without a Context: the process is named after the app's package.
 func androidCacheFolder() -> URL? {
+    #if os(Linux)
+    return PlatformPaths.defaultCacheDirectory()
+    #else
     guard let raw = FileManager.default.contents(atPath: "/proc/self/cmdline") else { return nil }
     let process = String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
     guard let package = process.split(separator: ":").first, package.contains(".") else { return nil }
     let folder = "/data/user/\(getuid() / 100_000)/\(package)/cache"
     return FileManager.default.isWritableFile(atPath: folder) ? URL(fileURLWithPath: folder, isDirectory: true) : nil
+    #endif
 }
 #endif

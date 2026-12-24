@@ -1,4 +1,4 @@
-#if os(Android)
+#if os(Android) || os(Linux)
 import MetalCompose
 
 // Foundation and MetalCompose both have these on Android; here they mean MetalCompose's.

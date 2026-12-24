@@ -61,7 +61,7 @@ public extension ImageLoaderBuilder {
     /// disk cache in the app's cache folder. Elsewhere it changes nothing.
     @discardableResult
     func platformDefaults() -> ImageLoaderBuilder {
-        #if os(Android)
+        #if os(Android) || os(Linux)
         addDecoder(AndroidImageDecoderFactory())
         if diskCache == nil, let folder = androidCacheFolder() {
             diskCache(RealDiskCache(directory: folder.appendingPathComponent("tile_images")))
