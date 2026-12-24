@@ -6,10 +6,8 @@ func library(_ repo: String) -> Package.Dependency {
     Context.environment["SWIFT_MULTIPLATFORM_LOCAL"].map { .package(path: "\($0)/\(repo)") } ?? .package(url: "https://github.com/CubanAzcuy/\(repo).git", branch: "main")
 }
 
-// Tile uses Foundation and URLSession when the app has Foundation anyway, and always on Apple. SwiftMultiplatform's
-// compose-android and compose-linux find that out and set COMPOSE_FOUNDATION; unset, as with a plain `swift build`,
-// it is 1. With 0 Tile uses SwiftMultiplatform's SwiftMultiplatformFoundation and SwiftMultiplatformHttp on Android and Linux (Foundation
-// brings tens of MB of ICU data).
+// Tile uses Foundation and URLSession. With COMPOSE_FOUNDATION=0 it uses SwiftMultiplatformFoundation and SwiftMultiplatformHttp on Android and Linux
+// instead: Foundation brings tens of MB of ICU data there.
 let foundation = Context.environment["COMPOSE_FOUNDATION"] != "0"
 let noFoundation: [Target.Dependency] = foundation ? [] : [("SwiftMultiplatformFoundation", "swift-multiplatform"), ("SwiftMultiplatformHttp", "swift-multiplatform-http")].map {
     .product(name: $0.0, package: $0.1, condition: .when(platforms: [.android, .linux]))

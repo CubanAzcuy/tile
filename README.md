@@ -55,4 +55,4 @@ neighbours come from GitHub.
 swift test
 ```
 
-On Android and Linux, `COMPOSE_FOUNDATION=0` builds it without Foundation, which keeps an app much smaller. The app's build tools set it by themselves.
+On Android and Linux, `COMPOSE_FOUNDATION=0` builds it without Foundation, which keeps an app much smaller. Set it when you build the app.
