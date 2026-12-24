@@ -1,6 +1,6 @@
 #if canImport(ImageIO) && canImport(CoreGraphics)
 import CoreGraphics
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation

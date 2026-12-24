@@ -1,0 +1,1 @@
+Tile reads COMPOSE_FOUNDATION itself, so its imports of Foundation do not count when an app is scanned for them.

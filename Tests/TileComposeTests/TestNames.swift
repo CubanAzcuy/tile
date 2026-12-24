@@ -1,5 +1,5 @@
 // Without Foundation: XCTest brings it in all the same on Linux, so say which of each the tests mean.
-#if !Foundation && os(Linux)
+#if TILE_NO_FOUNDATION && os(Linux)
 import ComposeFoundation
 import TileCore
 

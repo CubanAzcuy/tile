@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation
@@ -56,7 +56,7 @@ public protocol StreamingNetworkClient: NetworkClient {
     func download(_ request: NetworkRequest, to file: URL) async throws -> NetworkResponse
 }
 
-#if Foundation || !(os(Android) || os(Linux))
+#if !TILE_NO_FOUNDATION || !(os(Android) || os(Linux))
 /// `URLSession`-backed `NetworkClient` (Apple platforms, Linux, Windows via
 /// `FoundationNetworking`).
 public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {

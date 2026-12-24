@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation
@@ -7,7 +7,7 @@ import Foundation
 // The disk cache's metadata file is JSON: {"statusCode":200,"headers":{...},"receivedAt":1.0}.
 // Android and Linux have no JSONEncoder without Foundation, so it is written and read here.
 extension CachedHTTPMetadata {
-    #if Foundation || !(os(Android) || os(Linux))
+    #if !TILE_NO_FOUNDATION || !(os(Android) || os(Linux))
     func jsonData() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
     init?(json: Data) {
         guard let value = try? JSONDecoder().decode(CachedHTTPMetadata.self, from: json) else { return nil }
@@ -60,7 +60,7 @@ extension CachedHTTPMetadata {
     #endif
 }
 
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 /// Reads as much JSON as the metadata file needs; other fields are passed over.
 private struct JSONReader {
     let bytes: [UInt8]

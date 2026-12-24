@@ -1,5 +1,5 @@
 // Without Foundation there is no DateFormatter. With it, the parser in CacheControl.swift is used.
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 
 /// RFC 9110 HTTP-date parsing (`IMF-fixdate` and the two obsolete formats), in plain Swift. Times are GMT.

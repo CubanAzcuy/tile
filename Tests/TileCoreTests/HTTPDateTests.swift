@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 import class Foundation.DateFormatter
 import class Foundation.JSONDecoder
@@ -23,7 +23,7 @@ final class HTTPDateTests: XCTestCase {
         XCTAssertNil(HTTPDateParser.parse("tomorrow"))
     }
 
-    #if !Foundation && (os(Android) || os(Linux))
+    #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
     private typealias Moment = ComposeFoundation.Date
 
     func testWhatIsNotADate() {

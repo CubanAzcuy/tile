@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation
@@ -110,7 +110,7 @@ public final class DiskCacheEditor: @unchecked Sendable {
         try FileManager.default.moveItem(at: file, to: temporaryDataURL)
         lock.withLock {
             wroteData = true
-            #if !Foundation && (os(Android) || os(Linux))
+            #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
             dataBytes = size as? Int64 ?? 0
             #else
             dataBytes = (size as? NSNumber)?.int64Value ?? 0
@@ -397,7 +397,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     private func fileSize(_ attributes: [FileAttributeKey: Any]) -> Int64 {
         switch attributes[.size] {
-        #if Foundation || !(os(Android) || os(Linux))
+        #if !TILE_NO_FOUNDATION || !(os(Android) || os(Linux))
         case let number as NSNumber: return number.int64Value
         #endif
         case let int as Int64: return int

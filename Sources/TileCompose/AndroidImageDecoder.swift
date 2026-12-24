@@ -1,6 +1,6 @@
 #if os(Android)
 import Android
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation

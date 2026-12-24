@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 import ComposeFoundation
 #else
 import Foundation
@@ -68,7 +68,7 @@ public struct CacheControl: Sendable, Equatable {
     }
 }
 
-#if Foundation || !(os(Android) || os(Linux))
+#if !TILE_NO_FOUNDATION || !(os(Android) || os(Linux))
 // MARK: - HTTP-date parsing
 
 /// Strict-ish RFC 9110 HTTP-date parsing (`IMF-fixdate` plus the two

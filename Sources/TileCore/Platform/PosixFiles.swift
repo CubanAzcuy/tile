@@ -1,4 +1,4 @@
-#if !Foundation && (os(Android) || os(Linux))
+#if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
 // The few parts of Foundation's files that Tile uses, under the same names, so the disk cache is one
 // code for every platform. On Apple platforms Foundation's own are used.
 import ComposeFoundation

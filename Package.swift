@@ -1,17 +1,18 @@
-// swift-tools-version:6.1
+// swift-tools-version:6.0
 import PackageDescription
 
 // Where MetalCompose is: next to this package, or where METALCOMPOSE_PATH says.
 let metalCompose = Context.environment["METALCOMPOSE_PATH"] ?? "../MetalCompose/MetalCompose"
 
-// Tile uses Foundation and URLSession wherever it can: the trait "Foundation" is on unless every package that
-// depends on Tile turns it off. An Android or Linux app that keeps Foundation out (it brings tens of MB of ICU
-// data) depends on Tile with `traits: []`, and Tile then uses MetalCompose's ComposeFoundation and ComposeHttp.
-// Apple platforms always use Foundation. SwiftPM can't name a dependency for a trait that is off, so these two
-// are listed for both; with the trait on Tile doesn't import them.
-let noFoundation: [Target.Dependency] = ["ComposeFoundation", "ComposeHttp"].map {
+// Tile uses Foundation and URLSession when the app has Foundation anyway, and always on Apple. MetalCompose's
+// compose-android and compose-linux find that out and set COMPOSE_FOUNDATION; unset, as with a plain `swift build`,
+// it is 1. With 0 Tile uses MetalCompose's ComposeFoundation and ComposeHttp on Android and Linux (Foundation
+// brings tens of MB of ICU data).
+let foundation = Context.environment["COMPOSE_FOUNDATION"] != "0"
+let noFoundation: [Target.Dependency] = foundation ? [] : ["ComposeFoundation", "ComposeHttp"].map {
     .product(name: $0, package: "MetalCompose", condition: .when(platforms: [.android, .linux]))
 }
+let settings: [SwiftSetting] = foundation ? [] : [.define("TILE_NO_FOUNDATION")]
 
 let package = Package(
     name: "Tile",
@@ -19,10 +20,6 @@ let package = Package(
     products: [
         .library(name: "TileCore", targets: ["TileCore"]),
         .library(name: "TileCompose", targets: ["TileCompose"]),
-    ],
-    traits: [
-        .trait(name: "Foundation", description: "Use Foundation and URLSession, also on Android and Linux."),
-        .default(enabledTraits: ["Foundation"]),
     ],
     dependencies: [
         .package(name: "MetalCompose", path: metalCompose),
@@ -32,7 +29,8 @@ let package = Package(
         // Zero UI or Compose dependencies.
         .target(
             name: "TileCore",
-            dependencies: noFoundation
+            dependencies: noFoundation,
+            swiftSettings: settings
         ),
         // MetalCompose UI & runtime bindings: LocalImageLoader, AsyncImageController,
         // ConstraintsSizeResolver, AsyncImagePainter, CrossfadePainter, AsyncImage, SubcomposeAsyncImage.
@@ -42,11 +40,13 @@ let package = Package(
                 "TileCore",
                 .product(name: "MetalComposeRuntime", package: "MetalCompose"),
                 .product(name: "MetalCompose", package: "MetalCompose"),
-            ] + noFoundation
+            ] + noFoundation,
+            swiftSettings: settings
         ),
         .testTarget(
             name: "TileCoreTests",
-            dependencies: ["TileCore"] + noFoundation
+            dependencies: ["TileCore"] + noFoundation,
+            swiftSettings: settings
         ),
         .testTarget(
             name: "TileComposeTests",
@@ -54,7 +54,8 @@ let package = Package(
                 "TileCompose",
                 "TileCore",
                 .product(name: "MetalComposeRuntime", package: "MetalCompose"),
-            ] + noFoundation
+            ] + noFoundation,
+            swiftSettings: settings
         ),
     ],
     swiftLanguageModes: [.v6]
