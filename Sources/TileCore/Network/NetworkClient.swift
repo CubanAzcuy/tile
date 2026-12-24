@@ -1,5 +1,5 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #if canImport(FoundationNetworking)

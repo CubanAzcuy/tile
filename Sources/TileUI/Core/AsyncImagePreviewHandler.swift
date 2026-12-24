@@ -1,10 +1,10 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 import TileCore
-import MetalComposeRuntime
+import SwiftMultiplatformRuntime
 
 /// Intercepts an `AsyncImageController` load, producing the load state
 /// itself (e.g. a placeholder pipeline that never hits the network).

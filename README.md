@@ -1,12 +1,15 @@
 # Tile
 
-Loads images for [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform) apps on iPhone, iPad, Mac, Apple TV, Android and Linux.
-Its API follows Coil 3.
+Image loading for [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform) apps on iPhone, iPad, Mac, Apple TV, Android and Linux. The API follows [Coil 3](https://github.com/coil-kt/coil).
+
+> [!WARNING]
+> **Vibe coded and highly experimental.** Almost all of this code was written by AI, directed by one person. It is not ready for real products:
+> expect bugs, missing parts and changes that break your code without notice.
 
 ```swift
-import MetalCompose
-import MetalComposeRuntime
-import TileCompose
+import SwiftMultiplatform
+import SwiftMultiplatformRuntime
+import TileUI
 import TileCore
 
 @Composable
@@ -17,11 +20,6 @@ func Poster(url: String) {
 ```
 
 An image without a size of its own is decoded at the size it is shown with. Loading never recomposes the caller.
-
-| Module | What it is |
-|---|---|
-| `TileCore` | The loader, memory and disk cache, network, decoders and transformations. No UI |
-| `TileCompose` | `AsyncImage`, `SubcomposeAsyncImage`, `rememberAsyncImagePainter`, `LocalImageLoader` and the loader an app shares |
 
 ## What it does
 
@@ -37,12 +35,23 @@ let loader = ImageLoaderBuilder()
     .build()
 ```
 
+## Add it to an app
+
+```swift
+.package(url: "https://github.com/CubanAzcuy/tile.git", branch: "main")
+```
+
+| Module | What it is |
+|---|---|
+| `TileCore` | The loader, memory and disk cache, network, decoders and transformations. No UI |
+| `TileUI` | `AsyncImage`, `SubcomposeAsyncImage`, `rememberAsyncImagePainter`, `LocalImageLoader` and the loader an app shares |
+
 ## Build and test
 
-Tile looks for the core library in `../MetalCompose/MetalCompose`, or where `METALCOMPOSE_PATH` says.
+Tile looks for the core library in `../swift-multiplatform`, or where `SWIFT_MULTIPLATFORM_PATH` says.
 
 ```
-METALCOMPOSE_PATH=/path/to/MetalCompose swift test
+SWIFT_MULTIPLATFORM_PATH=/path/to/swift-multiplatform swift test
 ```
 
 On Android and Linux, `COMPOSE_FOUNDATION=0` builds it without Foundation, which keeps an app much smaller. The app's build tools set it by themselves.

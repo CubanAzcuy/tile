@@ -1,7 +1,7 @@
 import XCTest
 import TileCore
-import MetalComposeRuntime
-@testable import TileCompose
+import SwiftMultiplatformRuntime
+@testable import TileUI
 
 // MARK: - Test doubles
 

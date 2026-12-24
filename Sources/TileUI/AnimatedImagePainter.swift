@@ -1,11 +1,11 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
-import MetalComposeRuntime
-import MetalCompose
+import SwiftMultiplatformRuntime
+import SwiftMultiplatform
 import TileCore
 
 /// Plays the frames of an animated image. The frame on screen is read inside `onDraw`, so the next one only redraws.
@@ -37,7 +37,7 @@ final class AnimatedImagePainter: Painter, @unchecked Sendable {
                     if loops > 0, played >= loops { return }
                 }
                 index = (index + 1) % frames.count
-                let next = await frames[index].image.prepareMetalComposeBitmap()
+                let next = await frames[index].image.prepareSwiftMultiplatformBitmap()
                 try? await Task.sleep(until: due, clock: .continuous)
                 _ = await withFrameNanos()          // no frames come while the app is hidden, so it waits here
                 guard !Task.isCancelled, let self else { return }

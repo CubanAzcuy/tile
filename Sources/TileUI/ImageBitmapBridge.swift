@@ -1,24 +1,24 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 import TileCore
-import MetalCompose
+import SwiftMultiplatform
 
-// Bridge from Tile's `TileImage` model to MetalCompose's GPU-backed `ImageBitmap`
+// Bridge from Tile's `TileImage` model to SwiftMultiplatform's GPU-backed `ImageBitmap`
 // (Coil's `Image.asCoilBitmap` / Compose's `asImageBitmap`).
 
 public extension TileImage {
-    /// Synchronous conversion of this image into a MetalCompose `ImageBitmap`.
+    /// Synchronous conversion of this image into a SwiftMultiplatform `ImageBitmap`.
     /// The texture itself is uploaded lazily on first draw; use
-    /// `prepareMetalComposeBitmap()` to upload it ahead of the first frame.
+    /// `prepareSwiftMultiplatformBitmap()` to upload it ahead of the first frame.
     ///
     /// - On Apple: zero-duplicate path through `BitmapImage.makeCGImage()`;
     ///   `AnimatedTileImage` converts its first frame.
     /// - On Android: copies the pixels into an Android bitmap, colours premultiplied.
-    func toMetalComposeBitmap() -> ImageBitmap? {
+    func toSwiftMultiplatformBitmap() -> ImageBitmap? {
         #if canImport(UIKit)
         let bitmap: BitmapImage
         if let animated = self as? AnimatedTileImage {
@@ -69,9 +69,9 @@ public extension TileImage {
     /// Creates an `ImageBitmap` and, on Apple, runs `prepareToDraw()` on a
     /// background thread so the Metal texture upload and mipmap generation are
     /// complete before the bitmap is drawn (avoids a first-frame stall).
-    func prepareMetalComposeBitmap() async -> ImageBitmap? {
+    func prepareSwiftMultiplatformBitmap() async -> ImageBitmap? {
         let bitmap = await Task.detached(priority: .userInitiated) {
-            self.toMetalComposeBitmap()
+            self.toSwiftMultiplatformBitmap()
         }.value
         #if canImport(UIKit)
         await bitmap?.prepareToDraw()

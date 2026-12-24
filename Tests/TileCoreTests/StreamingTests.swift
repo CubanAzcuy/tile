@@ -1,12 +1,12 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 @testable import TileCore
 import XCTest
 
-/// Writes the body to the file it is given, as `ComposeHttpNetworkClient` does.
+/// Writes the body to the file it is given, as `SwiftMultiplatformHttpNetworkClient` does.
 private final class FileClient: StreamingNetworkClient, @unchecked Sendable {
     var status = 200, headers = ["Cache-Control": "max-age=60"], downloads = 0, executes = 0
     let body = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0) })

@@ -1,9 +1,9 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
-import ComposeHttp
+import SwiftMultiplatformFoundation
+import SwiftMultiplatformHttp
 
-/// `NetworkClient` over ComposeHttp: HttpURLConnection on Android, libcurl on Linux.
-public final class ComposeHttpNetworkClient: StreamingNetworkClient {
+/// `NetworkClient` over SwiftMultiplatformHttp: HttpURLConnection on Android, libcurl on Linux.
+public final class SwiftMultiplatformHttpNetworkClient: StreamingNetworkClient {
     private let http: any HttpClient
 
     public init(http: any HttpClient = PlatformHttp()) { self.http = http }
@@ -43,5 +43,5 @@ public final class ComposeHttpNetworkClient: StreamingNetworkClient {
 }
 
 /// The client used when none is given.
-public typealias PlatformNetworkClient = ComposeHttpNetworkClient
+public typealias PlatformNetworkClient = SwiftMultiplatformHttpNetworkClient
 #endif

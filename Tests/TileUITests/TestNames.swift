@@ -1,13 +1,13 @@
 // Without Foundation: XCTest brings it in all the same on Linux, so say which of each the tests mean.
 #if TILE_NO_FOUNDATION && os(Linux)
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 import TileCore
 
-typealias Data = ComposeFoundation.Data
-typealias URL = ComposeFoundation.URL
-typealias Date = ComposeFoundation.Date
-typealias UUID = ComposeFoundation.UUID
-typealias TimeInterval = ComposeFoundation.TimeInterval
+typealias Data = SwiftMultiplatformFoundation.Data
+typealias URL = SwiftMultiplatformFoundation.URL
+typealias Date = SwiftMultiplatformFoundation.Date
+typealias UUID = SwiftMultiplatformFoundation.UUID
+typealias TimeInterval = SwiftMultiplatformFoundation.TimeInterval
 typealias FileManager = TileCore.FileManager
 
 extension Data {

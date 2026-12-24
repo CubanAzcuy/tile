@@ -1,10 +1,10 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 import TileCore
-import MetalComposeRuntime
+import SwiftMultiplatformRuntime
 
 /// The observed state of an `AsyncImageController` load.
 public enum AsyncImageLoadState: Sendable {

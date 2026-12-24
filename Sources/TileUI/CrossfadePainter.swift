@@ -1,11 +1,11 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
-import MetalComposeRuntime
-import MetalCompose
+import SwiftMultiplatformRuntime
+import SwiftMultiplatform
 
 /// Compose's `Crossfade` as a painter: draws `start` fading out and `end`
 /// fading in according to `progress` (0 = start fully visible, 1 = end).

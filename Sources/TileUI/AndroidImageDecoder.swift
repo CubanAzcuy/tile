@@ -5,12 +5,12 @@ import Android
 import Glibc
 #endif
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 import TileCore
-import MetalCompose
+import SwiftMultiplatform
 
 /// A picture that is already an Android bitmap.
 public final class AndroidTileImage: TileImage, @unchecked Sendable {

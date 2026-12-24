@@ -1,5 +1,5 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
@@ -41,7 +41,7 @@ public enum PlatformPaths {
         }
         #else
         #if TILE_NO_FOUNDATION && os(Linux)
-        // ComposeFoundation's ProcessInfo has no environment.
+        // SwiftMultiplatformFoundation's ProcessInfo has no environment.
         var environment: [String: String] = [:]
         for name in ["XDG_CACHE_HOME", "HOME"] { if let value = getenv(name) { environment[name] = String(cString: value) } }
         #else

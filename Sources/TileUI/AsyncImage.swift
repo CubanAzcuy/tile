@@ -1,14 +1,14 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
-import MetalComposeRuntime
-import MetalCompose
+import SwiftMultiplatformRuntime
+import SwiftMultiplatform
 import TileCore
 
-/// Coil 3's `AsyncImage` for MetalCompose: loads `request` through the local or
+/// Coil 3's `AsyncImage` for SwiftMultiplatform: loads `request` through the local or
 /// singleton `ImageLoader` and paints the result. Placeholder/error/fallback
 /// painters and the crossfade are handled inside the painter's draw phase, so
 /// load progress never recomposes the caller.
@@ -48,7 +48,7 @@ public func AsyncImage(
         m = m.layout(file: file, line: line, column: column) { measurable, constraints in
             resolver.setConstraints(constraints, density: density)
             let p = measurable.measure(constraints)
-            return MetalCompose.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
+            return SwiftMultiplatform.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
         }
     }
     let painter = rememberAsyncImagePainter(

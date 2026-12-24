@@ -1,11 +1,11 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
-import MetalComposeRuntime
-import MetalCompose
+import SwiftMultiplatformRuntime
+import SwiftMultiplatform
 import TileCore
 
 /// The scope handed to `SubcomposeAsyncImage`'s content slots (Coil 3's
@@ -20,7 +20,7 @@ public struct SubcomposeAsyncImageScope {
     public let colorFilter: ColorFilter?
 }
 
-/// Coil 3's `SubcomposeAsyncImage` for MetalCompose: like `AsyncImage`, but the
+/// Coil 3's `SubcomposeAsyncImage` for SwiftMultiplatform: like `AsyncImage`, but the
 /// loading/success/error content is composed during measure, so placeholder
 /// layouts can be arbitrarily complex (or size the image from other content).
 public func SubcomposeAsyncImage(
@@ -54,7 +54,7 @@ public func SubcomposeAsyncImage(
         m = m.layout(file: file, line: line, column: column) { measurable, constraints in
             resolver.setConstraints(constraints, density: density)
             let p = measurable.measure(constraints)
-            return MetalCompose.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
+            return SwiftMultiplatform.layout(p.width, p.height) { _ in p.place(x: 0, y: 0) }
         }
     }
     let painter = rememberAsyncImagePainter(

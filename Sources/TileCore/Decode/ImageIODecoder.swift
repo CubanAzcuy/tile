@@ -1,7 +1,7 @@
 #if canImport(ImageIO) && canImport(CoreGraphics)
 import CoreGraphics
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif

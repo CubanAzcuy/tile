@@ -1,10 +1,10 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
 import TileCore
-import MetalComposeRuntime
+import SwiftMultiplatformRuntime
 
 /// Thread-safe global default image loader (Coil 3's `SingletonImageLoader`).
 ///

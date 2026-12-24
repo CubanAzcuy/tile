@@ -1,11 +1,11 @@
 #if canImport(UIKit) || os(Android) || os(Linux)
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 #else
 import Foundation
 #endif
-import MetalComposeRuntime
-import MetalCompose
+import SwiftMultiplatformRuntime
+import SwiftMultiplatform
 import TileCore
 
 /// Coil 3's `AsyncImagePainter`: a `Painter` whose draw output is driven by an
@@ -93,10 +93,10 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
             // Cache hits convert synchronously so frame-0 rendering has no async gap; fetched images convert and upload
             // off the main thread.
             if result.dataSource == .memoryCache {
-                show(result.image, result.image.toMetalComposeBitmap(), fade: false)
+                show(result.image, result.image.toSwiftMultiplatformBitmap(), fade: false)
             } else {
                 conversion = Task { @MainActor [weak self] in
-                    let bitmap = await result.image.prepareMetalComposeBitmap()
+                    let bitmap = await result.image.prepareSwiftMultiplatformBitmap()
                     if !Task.isCancelled { self?.show(result.image, bitmap, fade: true) }
                 }
             }

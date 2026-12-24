@@ -1,5 +1,5 @@
 #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-import ComposeFoundation
+import SwiftMultiplatformFoundation
 import class Foundation.DateFormatter
 import class Foundation.JSONDecoder
 import class Foundation.JSONEncoder
@@ -24,7 +24,7 @@ final class HTTPDateTests: XCTestCase {
     }
 
     #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-    private typealias Moment = ComposeFoundation.Date
+    private typealias Moment = SwiftMultiplatformFoundation.Date
 
     func testWhatIsNotADate() {
         for text in ["", "0", "-1", "Sun, 31 Nov 1994 08:49:37 GMT", "Sun, 06 Nov 1994 24:00:00 GMT",
@@ -71,7 +71,7 @@ final class HTTPDateTests: XCTestCase {
         for _ in 0..<500 {
             let headers = Dictionary((0..<Int.random(in: 0...5)).map { _ in (word(), word()) }) { a, _ in a }
             let value = CachedHTTPMetadata(statusCode: Int.random(in: 100...599), headers: headers, receivedAt: Double.random(in: 0...4e9))
-            for read in [CachedHTTPMetadata(json: ComposeFoundation.Data(try JSONEncoder().encode(value).map { $0 })),
+            for read in [CachedHTTPMetadata(json: SwiftMultiplatformFoundation.Data(try JSONEncoder().encode(value).map { $0 })),
                          try JSONDecoder().decode(CachedHTTPMetadata.self, from: Foundation.Data(value.jsonData().bytes))] {
                 XCTAssertEqual(read?.statusCode, value.statusCode)
                 XCTAssertEqual(read?.headers, value.headers)
@@ -79,7 +79,7 @@ final class HTTPDateTests: XCTestCase {
             }
         }
         for bad in ["", "{", "[]", #"{"statusCode":200}"#, #"{"statusCode":"x","headers":{},"receivedAt":1}"#] {
-            XCTAssertNil(CachedHTTPMetadata(json: ComposeFoundation.Data(bad.utf8)), bad)
+            XCTAssertNil(CachedHTTPMetadata(json: SwiftMultiplatformFoundation.Data(bad.utf8)), bad)
         }
     }
     #endif
