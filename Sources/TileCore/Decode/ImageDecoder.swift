@@ -151,6 +151,8 @@ public enum BitmapResampler {
             let outHeight = target.height.pixelValue
         else { return (image, false) }
         guard outWidth != image.width || outHeight != image.height else { return (image, false) }
+        // A small picture stays small unless its exact size is asked for: the screen scales it as it draws (Coil, inexact).
+        guard precision == .exact || (outWidth <= image.width && outHeight <= image.height) else { return (image, false) }
         let resized = bilinear(image, outWidth: outWidth, outHeight: outHeight)
         return (resized, outWidth < image.width || outHeight < image.height)
     }

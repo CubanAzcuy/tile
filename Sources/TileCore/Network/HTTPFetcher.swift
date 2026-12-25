@@ -64,7 +64,7 @@ public struct HTTPFetcher: Fetcher {
            let snapshot = try? diskCache.openSnapshot(key: key) {
             if let metadata = decodeMetadata(snapshot) {
                 // Without the network what is stored has to do, old or not (Coil: only-if-cached, max-stale).
-                if metadata.isFresh() || !request.networkCachePolicy.readEnabled {
+                if metadata.isFresh() || metadata.hasNoCacheRules || !request.networkCachePolicy.readEnabled {
                     return .source(
                         .file(snapshot.dataURL, diskCacheSnapshot: snapshot, mimeType: mimeType),
                         mimeType: mimeType,
@@ -137,13 +137,12 @@ public struct HTTPFetcher: Fetcher {
                     with304Headers: response.headers,
                     receivedAt: response.receivedAt
                 )
-                // Read the payload while the snapshot holds the entry open,
-                // then release it before opening an editor for the refresh.
-                let payload = (try? snapshot.readData()) ?? Data()
+                // The snapshot goes before an editor can open; what comes back holds the entry again while it is decoded.
                 snapshot.close()
-                refreshMetadata(merged, payload: payload, key: diskCacheKey, diskCache: imageLoader.diskCache)
+                let held = refreshMetadata(merged, key: diskCacheKey, diskCache: imageLoader.diskCache)
+                    ?? diskCacheKey.flatMap { try? imageLoader.diskCache?.openSnapshot(key: $0) } ?? snapshot
                 return .source(
-                    .file(snapshot.dataURL, diskCacheSnapshot: snapshot, mimeType: mimeType),
+                    .file(held.dataURL, diskCacheSnapshot: held, mimeType: mimeType),
                     mimeType: mimeType,
                     dataSource: .disk
                 )
@@ -185,7 +184,7 @@ public struct HTTPFetcher: Fetcher {
                             dataSource: .disk
                         )
                     }
-                    try editor.commit()
+                    // Committed; only the snapshot is missing (taken by another, or too large to keep).
                 } catch {
                     editor.abort()
                 }
@@ -218,22 +217,19 @@ public struct HTTPFetcher: Fetcher {
     }
 
     /// Snapshots are read-only handles, so refreshed `304` metadata is written
-    /// through a fresh editor once the snapshot is closed.
+    /// through a fresh editor once the snapshot is closed. The body stays as it is.
     private func refreshMetadata(
         _ metadata: CachedHTTPMetadata,
-        payload: Data,
         key: String?,
         diskCache: (any DiskCache)?
-    ) {
-        guard let key, let diskCache else { return }
-        let metadataJSON = metadata.jsonData()
-        guard let editor = try? diskCache.openEditor(key: key) else { return }
+    ) -> DiskCacheSnapshot? {
+        guard let key, let diskCache, let editor = try? diskCache.openEditor(key: key) else { return nil }
         do {
-            try editor.writeData(payload)
-            try editor.writeMetadata(metadataJSON)
-            try editor.commit()
+            try editor.writeMetadata(metadata.jsonData())
+            return try editor.commitAndOpenSnapshot()
         } catch {
             editor.abort()
+            return nil
         }
     }
 }

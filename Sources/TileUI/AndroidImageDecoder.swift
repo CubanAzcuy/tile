@@ -20,7 +20,10 @@ public final class AndroidTileImage: TileImage, @unchecked Sendable {
     public init(_ bitmap: ImageBitmap) { self.bitmap = bitmap }
     public var width: Int { bitmap.width }
     public var height: Int { bitmap.height }
-    public var byteCount: Int { bitmap.width * bitmap.height * 4 }
+    public var byteCount: Int {
+        let bytes: Int = switch bitmap.config { case .f16: 8 case .rgb565: 2 case .alpha8: 1 default: 4 }
+        return bitmap.width * bitmap.height * bytes
+    }
     public var hasAlpha: Bool { bitmap.hasAlpha }
 
     public func toBitmapImage() -> BitmapImage? {

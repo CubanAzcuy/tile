@@ -195,7 +195,9 @@ final class EngineInterceptor: Interceptor, @unchecked Sendable {
             ))
         }
         let request = chain.request
-        let size = await request.sizeResolver.size()
+        // One given by `withSize` holds; otherwise the request's resolver, which an interceptor may have replaced.
+        let size: ImageSize
+        if let chain = chain as? RealInterceptorChain, chain.sizeGiven { size = chain.size } else { size = await request.sizeResolver.size() }
         if let hit = loader.lookupMemoryCache(request: request, size: size) {
             return .success(hit)
         }
@@ -265,7 +267,8 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
     public func execute(_ request: ImageRequest) async -> ImageResult {
         let chain = RealInterceptorChain(
             request: request,
-            size: .original,
+            // Interceptors see the size the picture will have (Coil); without any, the engine asks for it itself.
+            size: chainInterceptors.count > 1 ? await request.sizeResolver.size() : .original,
             index: 0,
             interceptors: chainInterceptors,
             engine: engine
@@ -300,7 +303,8 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
         }
         let keys = cacheKeys(for: request, size: size)
         guard let mck = keys.mck else { return nil }
-        guard let entry = cache[mck], entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) else { return nil }
+        guard let entry = cache[mck],
+              mck.extras[Self.sizeExtra] != nil || entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) else { return nil }
         return SuccessResult(
             image: entry.image,
             request: request,
@@ -316,6 +320,14 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
     /// builder-level default; any explicit request policy wins.
     func effectivePolicy(_ request: CachePolicy, `default` fallback: CachePolicy) -> CachePolicy {
         request == .enabled ? fallback : request
+    }
+
+    private static let sizeExtra = "tile.size"
+
+    /// A transformed picture is what it is for the size it was made at, so the size is part of its key.
+    private static func memoryKey(_ keyerKey: String, transforms: String, size: ImageSize) -> MemoryCacheKey {
+        transforms.isEmpty ? MemoryCacheKey(key: keyerKey)
+            : MemoryCacheKey(key: "\(keyerKey)|t:\(transforms)", extras: [sizeExtra: "\(size.width)/\(size.height)"])
     }
 
     func coalescingKey(for request: ImageRequest, size: ImageSize) -> String {
@@ -369,7 +381,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             if let explicit = request.memoryCacheKey {
                 mck = explicit
             } else if let keyerKey {
-                mck = MemoryCacheKey(key: transformKeys.isEmpty ? keyerKey : "\(keyerKey)|t:\(transformKeys)")
+                mck = Self.memoryKey(keyerKey, transforms: transformKeys, size: size)
             } else {
                 mck = nil
             }
@@ -378,7 +390,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
 
             // Re-check the memory cache to close the lookup/coalesce race.
             if memoryPolicy.readEnabled, let mck, let cache = memoryCache, let entry = cache[mck],
-               entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) {
+               mck.extras[Self.sizeExtra] != nil || entry.isLargeEnough(for: size, scale: request.scale, precision: request.precision) {
                 return .success(SuccessResult(
                     image: entry.image,
                     request: request,
@@ -390,12 +402,10 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
                 ))
             }
 
-            guard let fetcher = components.fetcherFactories.compactMap({
-                $0.create(data: data, options: options, imageLoader: self)
-            }).first else {
+            guard let fetcher = components.fetcherFactories.lazy.compactMap({ $0.create(data: data, options: options, imageLoader: self) }).first else {
                 throw TileError.noFetcher("\(data)")
             }
-            let fetchResult = try await fetchSemaphore.withPermit {
+            let fetchResult = try await fetchSemaphore.withPermit(priority: box.priority.rawValue) {
                 try await fetcher.fetch()
             }
 
@@ -408,12 +418,10 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
                 isSampled = sampled
                 dataSource = source
             case .source(let source, _, let origin):
-                guard let decoder = components.decoderFactories.compactMap({
-                    $0.create(source: source, options: options)
-                }).first else {
+                guard let decoder = components.decoderFactories.lazy.compactMap({ $0.create(source: source, options: options) }).first else {
                     throw TileError.noDecoder("\(source)")
                 }
-                let decoded = try await decodeSemaphore.withPermit {
+                let decoded = try await decodeSemaphore.withPermit(priority: box.priority.rawValue) {
                     try await decoder.decode()
                 }
                 image = decoded.image
@@ -472,7 +480,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
         if let explicit = request.memoryCacheKey {
             mck = explicit
         } else if let keyerKey {
-            mck = MemoryCacheKey(key: transformKeys.isEmpty ? keyerKey : "\(keyerKey)|t:\(transformKeys)")
+            mck = Self.memoryKey(keyerKey, transforms: transformKeys, size: size)
         } else {
             mck = nil
         }
@@ -562,8 +570,10 @@ public final class ImageLoaderBuilder {
     /// Builds the loader. When no custom component registry was supplied,
     /// the built-in mappers, keyers, fetchers and decoders are installed.
     public func build() -> RealImageLoader {
+        var registry = components
         if usesDefaultComponents {
-            var builder = ComponentRegistry.Builder()
+            // After what the caller added to `components`, so that theirs are asked first.
+            var builder = components
                 .add(mapper: StringToURLMapper())
                 .add(keyer: DefaultKeyer())
                 .add(fetcherFactory: DataURIFetcherFactory())
@@ -579,12 +589,12 @@ public final class ImageLoaderBuilder {
                 .add(decoderFactory: GIFDecoderFactory())
                 .add(decoderFactory: BMPDecoderFactory())
                 .add(decoderFactory: PPMDecoderFactory())
-            components = builder
+            registry = builder
         }
         return RealImageLoader(
             memoryCache: memoryCache,
             diskCache: diskCache,
-            components: components.build(),
+            components: registry.build(),
             defaultMemoryCachePolicy: defaultMemoryCachePolicy,
             defaultDiskCachePolicy: defaultDiskCachePolicy,
             defaultNetworkCachePolicy: defaultNetworkCachePolicy,

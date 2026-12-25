@@ -102,12 +102,15 @@ final class MemoryCacheTests: XCTestCase {
         XCTAssertLessThanOrEqual(cache.size, 20)
     }
 
-    func testOversizedSingleEntryIsKept() {
-        // A single entry larger than maxSize must not be dropped on insert.
+    func testOversizedEntryIsHeldWeaklyAndLeavesTheOthers() {
+        // One larger than maxSize must not push every other out; it is found while something holds it.
         let cache = RealMemoryCache(maxSize: 10)
-        cache[key("big")] = MemoryCacheEntry(image: TestImage(byteCount: 100))
+        cache[key("small")] = MemoryCacheEntry(image: TestImage(byteCount: 5))
+        let big = TestImage(byteCount: 100)
+        cache[key("big")] = MemoryCacheEntry(image: big)
+        XCTAssertNotNil(cache[key("small")])
         XCTAssertNotNil(cache[key("big")])
-        XCTAssertEqual(cache.size, 100)
+        XCTAssertEqual(cache.size, 5)
     }
 
     // MARK: - Weak tier

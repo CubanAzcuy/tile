@@ -8,6 +8,18 @@ import SwiftMultiplatformRuntime
 import SwiftMultiplatform
 import TileCore
 
+/// A task with the frames of the composition that `scope` belongs to. Started through a task of its own, as a picture
+/// found in memory is shown while composing, where a scope launches nothing.
+@MainActor
+func frameTask(_ scope: TaskScope?, _ operation: @escaping @MainActor @Sendable () async -> Void) -> Task<Void, Never> {
+    Task { @MainActor in
+        guard !Task.isCancelled else { return }
+        guard let scope else { return await operation() }
+        let job = scope.launch(operation)
+        await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+    }
+}
+
 /// Plays the frames of an animated image. The frame on screen is read inside `onDraw`, so the next one only redraws.
 /// One frame is made ready ahead of time, away from the main thread, and none but the visible one is kept.
 final class AnimatedImagePainter: Painter, @unchecked Sendable {
@@ -26,9 +38,9 @@ final class AnimatedImagePainter: Painter, @unchecked Sendable {
     override var intrinsicSize: CGSize { current.untrackedValue.intrinsicSize }     // the same for every frame
     override func onDraw(_ scope: DrawScope) { current.value.draw(scope, size: scope.size) }
 
-    @MainActor func play() {
+    @MainActor func play(in scope: TaskScope? = nil) {
         guard playback == nil, image.frames.count > 1 else { return }
-        playback = Task { @MainActor [weak self, frames = image.frames, loops = image.loopCount, filterQuality] in
+        playback = frameTask(scope) { [weak self, frames = image.frames, loops = image.loopCount, filterQuality] in
             var index = 0, played = 0, due = ContinuousClock.now
             while !Task.isCancelled {
                 due += .seconds(frames[index].duration)

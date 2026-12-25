@@ -41,19 +41,30 @@ public final class CrossfadePainter: Painter, @unchecked Sendable {
         return CGSize(width: width, height: height)
     }
 
+    /// Each keeps its own shape, fitted and centred in the room (Coil): neither is stretched to the other's.
+    private func draw(_ painter: Painter, _ scope: DrawScope, alpha: CGFloat) {
+        let own = painter.intrinsicSize, room = scope.size
+        guard own.width > 0, own.height > 0 else { painter.draw(scope, size: room, alpha: alpha); return }
+        let factor = min(room.width / own.width, room.height / own.height)
+        let size = CGSize(width: own.width * factor, height: own.height * factor)
+        scope.translate(left: (room.width - size.width) / 2, top: (room.height - size.height) / 2) {
+            painter.draw(scope, size: size, alpha: alpha)
+        }
+    }
+
     public override func onDraw(_ scope: DrawScope) {
         let value = min(max(progress.value, 0), 1)
         if let start {
             // Keep the start visible whenever the end is not fully opaque
             // (including when there is no end painter to crossfade into).
             if let end {
-                if value < 1 { start.draw(scope, size: scope.size, alpha: 1 - value) }
+                if value < 1 { draw(start, scope, alpha: 1 - value) }
             } else {
-                start.draw(scope, size: scope.size)
+                draw(start, scope, alpha: 1)
             }
         }
         if let end, value > 0 {
-            end.draw(scope, size: scope.size, alpha: value)
+            draw(end, scope, alpha: value)
         }
     }
 }

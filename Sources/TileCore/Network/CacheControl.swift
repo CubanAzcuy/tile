@@ -130,10 +130,16 @@ public struct CachedHTTPMetadata: Codable, Sendable {
         return nil
     }
 
+    /// Whether the server said nothing about keeping it: no rule to follow, and nothing to revalidate with.
+    var hasNoCacheRules: Bool {
+        header("Cache-Control") == nil && header("Expires") == nil && header("ETag") == nil && header("Last-Modified") == nil
+    }
+
     /// `true` when the entry is still fresh per `Cache-Control: max-age` (or
     /// `Expires`, when no max-age is present).
     public func isFresh(now: Date = Date()) -> Bool {
         let control = CacheControl.parse(header("Cache-Control"))
+        if control.noCache { return false }     // the server is asked every time, however long it may be kept
         if let maxAge = control.maxAge {
             return now.timeIntervalSince1970 - receivedAt < maxAge
         }

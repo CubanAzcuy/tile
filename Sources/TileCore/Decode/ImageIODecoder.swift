@@ -60,22 +60,33 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
         }
 
         let intrinsic0 = Self.pixelDimensions(cgSource, index: 0)
-        let maxPixelSize = Self.requestedMaxPixelSize(
+        var maxPixelSize = Self.requestedMaxPixelSize(
             options,
             sourceWidth: UInt(intrinsic0.width),
             sourceHeight: UInt(intrinsic0.height)
         )
+        // No more pixels than the other decoders take on, however large the file says it is.
+        let area = Double(intrinsic0.width) * Double(intrinsic0.height)
+        if area > Double(maxDecodedPixels) {
+            let limit = Int((Double(max(intrinsic0.width, intrinsic0.height)) * (Double(maxDecodedPixels) / area).squareRoot()).rounded(.down))
+            maxPixelSize = min(maxPixelSize ?? limit, limit)
+        }
 
-        if frameCount > 1 {
+        // Only these types move: the pictures of an icon, the pages of a TIFF or a row of stills are not frames.
+        if frameCount > 1, let type = CGImageSourceGetType(cgSource) as String?, Self.animatedTypes.contains(type) {
             var frames: [AnimatedFrame] = []
             frames.reserveCapacity(frameCount)
             var sampled = false
+            var pixels = 0
             for index in 0..<frameCount {
+                try Task.checkCancellation()
                 let intrinsic = Self.pixelDimensions(cgSource, index: index)
                 let intrinsicWidth = intrinsic.width
                 let intrinsicHeight = intrinsic.height
                 let cgImage = try Self.makeThumbnail(cgSource, index: index, maxPixelSize: maxPixelSize)
                 sampled = sampled || cgImage.width < intrinsicWidth || cgImage.height < intrinsicHeight
+                pixels += cgImage.width * cgImage.height
+                if pixels > maxDecodedPixels, !frames.isEmpty { break }     // as the GIF decoder: the rest is left out
                 frames.append(AnimatedFrame(
                     image: BitmapImage(cgImage: cgImage),
                     duration: clampedFrameDelay(Self.frameDelay(cgSource, index: index))
@@ -89,8 +100,15 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
         let cgImage = try Self.makeThumbnail(cgSource, index: 0, maxPixelSize: maxPixelSize)
         let bitmap = BitmapImage(cgImage: cgImage)
         let isSampled = cgImage.width < intrinsicWidth || cgImage.height < intrinsicHeight
+        // The thumbnail keeps the shape; an exact size is made from it, as by the other decoders.
+        if options.precision == .exact {
+            let exact = finalizeDecode(bitmap, options: options)
+            return DecodeResult(image: exact.image, isSampled: isSampled || exact.isSampled)
+        }
         return DecodeResult(image: bitmap, isSampled: isSampled)
     }
+
+    private static let animatedTypes: Set<String> = ["com.compuserve.gif", "public.png", "org.webmproject.webp", "public.heics"]
 
     /// Returns the pixel dimensions, as shown, of the frame at `index` via ImageIO
     /// properties, since ImageIO does not expose direct width/height getters.
@@ -171,7 +189,11 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
             return delay
         }
         if let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any],
-           let delay = png["APNGDelayTime" as CFString] as? Double {
+           let delay = png[kCGImagePropertyAPNGDelayTime] as? Double {
+            return delay
+        }
+        if let webp = properties[kCGImagePropertyWebPDictionary] as? [CFString: Any],
+           let delay = webp[kCGImagePropertyWebPDelayTime] as? Double {
             return delay
         }
         return 0.1

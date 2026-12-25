@@ -4,7 +4,7 @@ import SwiftMultiplatformFoundation
 import Foundation
 #endif
 
-/// An async counting semaphore with FIFO waiters and cancellation support.
+/// An async counting semaphore with waiters by priority, FIFO among equals, and cancellation support.
 ///
 /// `wait()` throws `CancellationError` as soon as the waiting task is
 /// cancelled, releasing its queued slot. Permits are handed off directly to
@@ -14,8 +14,9 @@ public final class AsyncSemaphore: @unchecked Sendable {
     private final class Waiter: @unchecked Sendable {
         var continuation: CheckedContinuation<Void, Error>?
         var cancelled = false
+        let priority: Int
 
-        init() {}
+        init(priority: Int) { self.priority = priority }
     }
 
     private let lock = PlatformLock()
@@ -31,8 +32,9 @@ public final class AsyncSemaphore: @unchecked Sendable {
 
     /// Acquires a permit, suspending until one is available.
     ///
+    /// - Parameter priority: a waiter of a higher one is woken first.
     /// - Throws: `CancellationError` if the task is cancelled while waiting.
-    public func wait() async throws {
+    public func wait(priority: Int = 0) async throws {
         try Task.checkCancellation()
 
         // Fast path: no queued waiters and a free permit.
@@ -45,7 +47,7 @@ public final class AsyncSemaphore: @unchecked Sendable {
         }
         if fastAcquired { return }
 
-        let waiter = Waiter()
+        let waiter = Waiter(priority: priority)
 
         // All waiter bookkeeping happens inside the continuation body so it is
         // atomically ordered against the cancellation handler via `lock`.
@@ -81,11 +83,13 @@ public final class AsyncSemaphore: @unchecked Sendable {
         }
     }
 
-    /// Releases a permit, waking the front-most waiter if any.
+    /// Releases a permit, waking the first waiter of the highest priority, if any.
     public func signal() {
         let toResume: CheckedContinuation<Void, Error>? = lock.withLock {
-            if let first = waiters.first {
-                waiters.removeFirst()
+            if !waiters.isEmpty {
+                var index = 0
+                for i in 1..<max(1, waiters.count) where waiters[i].priority > waiters[index].priority { index = i }
+                let first = waiters.remove(at: index)
                 let continuation = first.continuation
                 first.continuation = nil
                 return continuation
@@ -103,8 +107,8 @@ public final class AsyncSemaphore: @unchecked Sendable {
     ///
     /// - Note: re-entrant acquisition from within `body` deadlocks, as with
     ///   any non-reentrant semaphore.
-    public func withPermit<T>(_ body: () async throws -> T) async throws -> T {
-        try await wait()
+    public func withPermit<T>(priority: Int = 0, _ body: () async throws -> T) async throws -> T {
+        try await wait(priority: priority)
         do {
             let result = try await body()
             signal()

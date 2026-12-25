@@ -18,11 +18,11 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     /// The observed load state (same `MutableState` as the controller's).
     public var state: MutableState<AsyncImageLoadState> { controller.state }
 
-    private let placeholder: Painter?
-    private let errorPainter: Painter?
-    private let fallback: Painter?
-    private let filterQuality: FilterQuality
-    private let crossfadeMillis: Int
+    private var placeholder: Painter?
+    private var errorPainter: Painter?
+    private var fallback: Painter?
+    private var filterQuality: FilterQuality
+    private var crossfadeMillis: Int
     private var crossfadeTask: Task<Void, Never>?
     private var conversion: Task<Void, Never>?
     private var animation: AnimatedImagePainter?
@@ -44,6 +44,19 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
         self.filterQuality = filterQuality
         self.crossfadeMillis = crossfadeMillis
         super.init()
+    }
+
+    /// The scope of the composition that remembers this painter: what it starts there gets that composition's frames.
+    private var scope: TaskScope?
+
+    /// The arguments of this pass. They count from the next state on, as in Coil.
+    fileprivate func set(placeholder: Painter?, error: Painter?, fallback: Painter?, filterQuality: FilterQuality, crossfadeMillis: Int, scope: TaskScope) {
+        self.placeholder = placeholder
+        errorPainter = error
+        self.fallback = fallback
+        self.filterQuality = filterQuality
+        self.crossfadeMillis = crossfadeMillis
+        self.scope = scope
     }
 
     /// Binds the painter to `request` (idempotent per composition pass) and
@@ -117,13 +130,13 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
         if let animated = image as? AnimatedTileImage, animated.frames.count > 1 {
             let player = AnimatedImagePainter(animated, first: bitmap, filterQuality: filterQuality)
             animation = player
-            player.play()
+            player.play(in: scope)
             target = player
         } else {
             target = BitmapPainter(bitmap, filterQuality: filterQuality)
         }
-        if fade, crossfadeMillis > 0, let previous = currentPainter.untrackedValue, !(previous is CrossfadePainter) {
-            startCrossfade(from: previous, to: target)
+        if fade, crossfadeMillis > 0, !(currentPainter.untrackedValue is CrossfadePainter) {
+            startCrossfade(from: currentPainter.untrackedValue, to: target)     // from nothing, without a placeholder
         } else {
             cancelCrossfade()
             currentPainter.value = target
@@ -132,13 +145,13 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
 
     /// Animates `progress` 0 → 1 with `withFrameNanos()`, so the crossfade
     /// invalidates only the draw phase.
-    @MainActor private func startCrossfade(from: Painter, to: Painter) {
+    @MainActor private func startCrossfade(from: Painter?, to: Painter) {
         cancelCrossfade()
         let progress = mutableStateOf(CGFloat(0))
         currentPainter.value = CrossfadePainter(start: from, end: to, progress: progress)
         let durationNanos = Int64(crossfadeMillis) * 1_000_000
         guard durationNanos > 0 else { return }
-        let task = Task { @MainActor [weak self] in
+        let task = frameTask(scope) { [weak self] in
             let startNanos = await withFrameNanos()
             while !Task.isCancelled {
                 let now = await withFrameNanos()
@@ -229,6 +242,9 @@ public func rememberAsyncImagePainter(
             crossfadeMillis: crossfadeMillis
         )
     }
+    // The frame clock comes with the scope: without it pictures would go on moving while the app is hidden.
+    painter.set(placeholder: placeholder, error: error, fallback: fallback, filterQuality: filterQuality,
+                crossfadeMillis: crossfadeMillis, scope: rememberCoroutineScope(file: file, line: line, column: column &+ 1))
     painter.bind(
         request: request,
         imageLoader: loader,

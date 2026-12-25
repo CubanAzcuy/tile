@@ -9,11 +9,13 @@ private final class SizeWaiter: @unchecked Sendable {
     private let lock = PlatformLock()
     private var continuation: CheckedContinuation<ImageSize, Never>?
 
+    private var isResumed = false
+
     /// Stores the continuation. Returns `false` when the waiter has already
     /// been resumed (the caller must then resume the continuation itself).
     func store(_ continuation: CheckedContinuation<ImageSize, Never>) -> Bool {
         lock.withLock {
-            guard self.continuation == nil else { return false }
+            guard !isResumed, self.continuation == nil else { return false }
             self.continuation = continuation
             return true
         }
@@ -22,6 +24,7 @@ private final class SizeWaiter: @unchecked Sendable {
     /// Idempotent: resumes the stored continuation (if any) with `size`.
     func resume(_ size: ImageSize) {
         let continuation: CheckedContinuation<ImageSize, Never>? = lock.withLock {
+            isResumed = true
             let pending = self.continuation
             self.continuation = nil
             return pending
@@ -80,23 +83,15 @@ public final class ConstraintsSizeResolver: SizeResolver, @unchecked Sendable {
         let waiter = SizeWaiter()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<ImageSize, Never>) in
-                var early: ImageSize?
-                self.lock.lock()
-                if let resolved = self.resolvedSize {
-                    early = resolved
-                } else if Task.isCancelled {
-                    early = .original
+                // One lock section: a size set between looking and waiting would not wake this one.
+                let early: ImageSize? = self.lock.withLock {
+                    if let resolved = self.resolvedSize { return resolved }
+                    // Not stored: already resumed by cancellation, so `.original`.
+                    guard !Task.isCancelled, waiter.store(continuation) else { return .original }
+                    self.waiters.append(waiter)
+                    return nil
                 }
-                self.lock.unlock()
-
-                if let early {
-                    continuation.resume(returning: early)
-                } else if waiter.store(continuation) {
-                    self.lock.withLock { self.waiters.append(waiter) }
-                } else {
-                    // Already resumed by cancellation: fall back to .original.
-                    continuation.resume(returning: .original)
-                }
+                if let early { continuation.resume(returning: early) }
             }
         } onCancel: {
             waiter.resume(.original)

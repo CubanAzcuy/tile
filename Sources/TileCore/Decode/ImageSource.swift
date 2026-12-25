@@ -44,10 +44,7 @@ public enum ImageSource: Sendable {
         switch self {
         case .memory(let data, _):
             return Data(data.prefix(count))
-        case .file(let url, let snapshot, _):
-            if let snapshot {
-                return Data(try snapshot.readData().prefix(count))
-            }
+        case .file(let url, _, _):     // a snapshot pins the file: only its start is read, as of any other
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             return try handle.read(upToCount: count) ?? Data()

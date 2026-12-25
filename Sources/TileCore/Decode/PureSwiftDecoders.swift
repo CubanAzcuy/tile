@@ -11,7 +11,7 @@ import Foundation
 
 /// Upper bound on decoded pixel counts; protects against malformed headers
 /// requesting absurd allocations.
-private let maxDecodedPixels = 64_000_000
+let maxDecodedPixels = 64_000_000
 
 // MARK: - Format sniffing
 
@@ -206,7 +206,8 @@ struct HuffmanTable {
 
 enum Inflate {
     /// Inflates a complete RFC 1950 zlib stream.
-    static func inflateZlib(_ input: [UInt8]) throws -> [UInt8] {
+    /// Stops once there are `limit` bytes: a small stream may stand for gigabytes.
+    static func inflateZlib(_ input: [UInt8], limit: Int = .max) throws -> [UInt8] {
         guard input.count >= 2 else {
             throw TileError.decodeFailed("inflate: truncated zlib header")
         }
@@ -223,7 +224,7 @@ enum Inflate {
         }
         var reader = BitReader(bytes: Array(input[2...]))
         var output: [UInt8] = []
-        try inflateBlocks(&reader, &output)
+        try inflateBlocks(&reader, &output, limit: limit)
         return output
     }
 
@@ -248,19 +249,19 @@ enum Inflate {
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
     ]
 
-    private static func inflateBlocks(_ reader: inout BitReader, _ output: inout [UInt8]) throws {
+    private static func inflateBlocks(_ reader: inout BitReader, _ output: inout [UInt8], limit: Int) throws {
         var isFinal = false
-        while !isFinal {
+        while !isFinal && output.count < limit {
             isFinal = try reader.bits(1) == 1
             switch try reader.bits(2) {
             case 0:
                 try inflateStored(&reader, &output)
             case 1:
                 let (literalTable, distanceTable) = fixedTables()
-                try inflateCodes(&reader, &output, literalTable: literalTable, distanceTable: distanceTable)
+                try inflateCodes(&reader, &output, literalTable: literalTable, distanceTable: distanceTable, limit: limit)
             case 2:
                 let (literalTable, distanceTable) = try dynamicTables(&reader)
-                try inflateCodes(&reader, &output, literalTable: literalTable, distanceTable: distanceTable)
+                try inflateCodes(&reader, &output, literalTable: literalTable, distanceTable: distanceTable, limit: limit)
             default:
                 throw TileError.decodeFailed("inflate: invalid block type")
             }
@@ -281,9 +282,10 @@ enum Inflate {
         _ reader: inout BitReader,
         _ output: inout [UInt8],
         literalTable: HuffmanTable,
-        distanceTable: HuffmanTable
+        distanceTable: HuffmanTable,
+        limit: Int
     ) throws {
-        while true {
+        while output.count < limit {
             let symbol = try literalTable.decode(&reader)
             if symbol < 256 {
                 output.append(UInt8(symbol))
@@ -466,6 +468,11 @@ public final class BMPDecoder: ImageDecoder, Sendable {
                     rgba[destination + 3] = 255
                 }
             }
+        }
+        // Most writers leave the fourth byte of BI_RGB at 0: a picture with none anywhere is opaque, not invisible.
+        if bytesPerPixel == 4, stride(from: 3, to: rgba.count, by: 4).allSatisfy({ rgba[$0] == 0 }) {
+            for i in stride(from: 3, to: rgba.count, by: 4) { rgba[i] = 255 }
+            hasAlpha = false
         }
         return BitmapFactory.premultipliedBitmap(width: width, height: height, rgba: rgba, hasAlpha: hasAlpha)
     }
@@ -725,8 +732,8 @@ public final class PNGDecoder: ImageDecoder, Sendable {
         guard !idat.isEmpty else { throw TileError.decodeFailed("PNG: missing IDAT data") }
 
         let stride = width * channels
-        var raw = try Inflate.inflateZlib(idat)
         let expected = height * (stride + 1)
+        var raw = try Inflate.inflateZlib(idat, limit: expected)
         guard raw.count >= expected else {
             throw TileError.decodeFailed("PNG: truncated image data")
         }
@@ -896,7 +903,8 @@ public final class GIFDecoder: ImageDecoder, Sendable {
         guard let target = BitmapResampler.resolvedSize(for: options.size, sourceWidth: width, sourceHeight: height,
                                                         scale: options.scale, precision: options.precision),
               let outWidth = target.width.pixelValue, let outHeight = target.height.pixelValue,
-              outWidth != width || outHeight != height else { return nil }
+              outWidth != width || outHeight != height,
+              options.precision == .exact || (outWidth <= width && outHeight <= height) else { return nil }
         return (outWidth, outHeight)
     }
 
@@ -1174,18 +1182,20 @@ public final class GIFDecoder: ImageDecoder, Sendable {
         var codeSize = minCodeSize + 1
         var nextCode = endCode + 1
         var previous = -1
-        var bitPosition = 0
-        let totalBits = packed.count * 8
+        var accumulator = 0, held = 0, next = 0
+        // One for every code: the longest chain is the table's size, and one more for the code still being defined.
+        var chain = [UInt8](repeating: 0, count: 4097)
 
         func readCode() -> Int? {
-            guard bitPosition + codeSize <= totalBits else { return nil }
-            var code = 0
-            for offset in 0..<codeSize {
-                let position = bitPosition + offset
-                let bit = (Int(packed[position >> 3]) >> (position & 7)) & 1
-                code |= bit << offset
+            while held < codeSize {
+                guard next < packed.count else { return nil }
+                accumulator |= Int(packed[next]) << held
+                held += 8
+                next += 1
             }
-            bitPosition += codeSize
+            let code = accumulator & ((1 << codeSize) - 1)
+            accumulator >>= codeSize
+            held -= codeSize
             return code
         }
 
@@ -1202,31 +1212,22 @@ public final class GIFDecoder: ImageDecoder, Sendable {
                 throw TileError.decodeFailed("GIF: invalid LZW code \(code)")
             }
 
-            var stack = [UInt8]()
-            if code == nextCode {
-                // KwKwK: the code refers to the entry being defined right now.
-                var walk = previous
-                while walk >= clearCode { walk = prefix[walk] }
-                stack.append(suffix[walk])
-                walk = previous
-                while true {
-                    stack.append(suffix[walk])
-                    if walk < clearCode { break }
-                    walk = prefix[walk]
-                }
-            } else {
-                var walk = code
-                while true {
-                    stack.append(suffix[walk])
-                    if walk < clearCode { break }
-                    walk = prefix[walk]
-                }
+            // KwKwK: the code refers to the entry being defined right now, the previous one and its first character again.
+            var length = code == nextCode ? 1 : 0
+            var walk = code == nextCode ? previous : code
+            while true {
+                chain[length] = suffix[walk]
+                length += 1
+                if walk < clearCode { break }
+                walk = prefix[walk]
             }
-
-            let firstCharacter = stack[stack.count - 1]
-            for index in stride(from: stack.count - 1, through: 0, by: -1) {
-                output.append(stack[index])
+            let firstCharacter = chain[length - 1]
+            if code == nextCode { chain[0] = firstCharacter }
+            for index in stride(from: length - 1, through: 0, by: -1) {
+                output.append(chain[index])
             }
+            // Stop here, not at the end of the data: it may stand for far more than the frame holds.
+            if output.count > expected { break }
 
             if previous >= 0, nextCode < 4096 {
                 prefix[nextCode] = previous

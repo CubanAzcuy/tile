@@ -107,10 +107,24 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
     private var tail: Node?
     private var weak: [MemoryCacheKey: WeakNode] = [:]
     private var operationsSinceCleanup = 0
+    #if canImport(Darwin)
+    private var pressure: (any DispatchSourceMemoryPressure)?
+    deinit { pressure?.cancel() }
+    #endif
 
     /// - Parameter maxSize: Byte budget of the strong tier.
     public init(maxSize: Int = 64 * 1024 * 1024) {
         self.maxSizeValue = maxSize
+        #if canImport(Darwin)
+        // What the system asks of an app short of memory: half of it when it warns, all when it is about to end apps.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressure.setEventHandler { [weak self, weak pressure] in
+            guard let self, let event = pressure?.data else { return }
+            self.trimToSize(event.contains(.critical) ? 0 : self.maxSizeValue / 2)
+        }
+        pressure.activate()
+        self.pressure = pressure
+        #endif
     }
 
     public var maxSize: Int { maxSizeValue }
@@ -149,8 +163,10 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
             guard let weakNode = weak[key] else { return nil }
             if let image = weakNode.image {
                 // Resurrect into the strong tier.
-                weak[key] = nil
                 let entry = MemoryCacheEntry(image: image, extras: weakNode.extras)
+                // One larger than the whole budget stays weak.
+                guard weakNode.byteCount <= maxSizeValue else { return entry }
+                weak[key] = nil
                 insertNode(Node(key: key, entry: entry))
                 strongSize += weakNode.byteCount
                 trimToSizeLocked(maxSizeValue)
@@ -166,6 +182,12 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
 
     private func put(_ key: MemoryCacheKey, entry: MemoryCacheEntry) {
         lock.withLock {
+            // One picture larger than the whole budget is not held here, or it would push out every other (Coil): weakly, while in use.
+            if entry.byteCount > maxSizeValue {
+                if let node = strong[key] { unlink(node); strongSize -= node.byteCount; strong[key] = nil }
+                weak[key] = WeakNode(entry: entry)
+                return
+            }
             if let node = strong[key] {
                 strongSize += entry.byteCount - node.byteCount
                 node.entry = entry
@@ -215,9 +237,7 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
     // MARK: - Internals (all require `lock` held)
 
     private func trimToSizeLocked(_ targetSize: Int) {
-        // Never evict the last remaining entry: a single entry larger than
-        // the budget must stay retrievable rather than be dropped outright.
-        while strongSize > targetSize, strong.count > 1, let oldest = tail {
+        while strongSize > targetSize, let oldest = tail {
             unlink(oldest)
             strong[oldest.key] = nil
             strongSize -= oldest.byteCount

@@ -25,9 +25,9 @@ public struct DefaultKeyer: Keyer {
     public func key(for data: ImageData, options: DecodeOptions) -> String? {
         switch data {
         case .url(let url):
-            return "url:" + TileSHA256.hex(url.absoluteString)
+            return "url:" + url.absoluteString     // the string itself (Coil): a hash on every lookup is for nothing
         case .filePath(let path):
-            return "file:" + TileSHA256.hex(path)
+            return "file:" + path
         case .data(let data):
             return "data:" + TileSHA256.hex(data)
         case .custom(let key, _):

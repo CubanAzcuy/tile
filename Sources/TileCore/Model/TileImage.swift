@@ -154,10 +154,12 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
         let height = cgImage.height
         let bytesPerRow = width * 4
         var pixels = Data(count: bytesPerRow * height)
+        // A wide-gamut source keeps its colours.
+        let isP3 = cgImage.colorSpace?.name == CGColorSpace.displayP3
         let drawn: Bool = pixels.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
             guard let base = raw.baseAddress else { return false }
             guard
-                let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let space = CGColorSpace(name: isP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB),
                 let context = CGContext(
                     data: base,
                     width: width,
@@ -179,7 +181,7 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
             height: height,
             bytesPerRow: bytesPerRow,
             format: .rgba8Premultiplied,
-            colorSpace: .sRGB,
+            colorSpace: isP3 ? .displayP3 : .sRGB,
             density: density,
             hasAlpha: hasAlpha,
             pixels: pixels
@@ -196,7 +198,8 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
             height: height,
             bytesPerRow: bytesPerRow,
             format: format,
-            hasAlpha: hasAlpha
+            hasAlpha: hasAlpha,
+            colorSpace: colorSpace
         ) else { return nil }
         cgLock.withLock { cachedCGImage = created }
         return created
@@ -208,9 +211,10 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
         height: Int,
         bytesPerRow: Int,
         format: PixelFormat,
-        hasAlpha: Bool
+        hasAlpha: Bool,
+        colorSpace: ColorSpaceTag
     ) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let space = CGColorSpace(name: colorSpace == .displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB) else { return nil }
 
         var effectivePixels = pixels
         var alphaInfo = CGImageAlphaInfo.premultipliedLast

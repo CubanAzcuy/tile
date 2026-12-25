@@ -89,35 +89,30 @@ public struct ComponentRegistry: Sendable {
         public init() {}
 
         /// Adds an interceptor, returning the advanced builder so calls chain.
-        @discardableResult
         public func add(interceptor: any Interceptor) -> Builder {
             var copy = self
             copy.interceptors.append(interceptor)
             return copy
         }
 
-        @discardableResult
         public func add(mapper: any Mapper) -> Builder {
             var copy = self
             copy.mappers.append(mapper)
             return copy
         }
 
-        @discardableResult
         public func add(keyer: any Keyer) -> Builder {
             var copy = self
             copy.keyers.append(keyer)
             return copy
         }
 
-        @discardableResult
         public func add(fetcherFactory: any FetcherFactory) -> Builder {
             var copy = self
             copy.fetcherFactories.append(fetcherFactory)
             return copy
         }
 
-        @discardableResult
         public func add(decoderFactory: any ImageDecoderFactory) -> Builder {
             var copy = self
             copy.decoderFactories.append(decoderFactory)
@@ -145,19 +140,22 @@ final class RealInterceptorChain: InterceptorChain {
     let index: Int
     let interceptors: [any Interceptor]
     let engine: any Interceptor
+    let sizeGiven: Bool
 
     init(
         request: ImageRequest,
         size: ImageSize,
         index: Int,
         interceptors: [any Interceptor],
-        engine: any Interceptor
+        engine: any Interceptor,
+        sizeGiven: Bool = false
     ) {
         self.request = request
         self.size = size
         self.index = index
         self.interceptors = interceptors
         self.engine = engine
+        self.sizeGiven = sizeGiven
     }
 
     public func withRequest(_ request: ImageRequest) -> any InterceptorChain {
@@ -166,7 +164,8 @@ final class RealInterceptorChain: InterceptorChain {
             size: size,
             index: index,
             interceptors: interceptors,
-            engine: engine
+            engine: engine,
+            sizeGiven: sizeGiven
         )
     }
 
@@ -176,7 +175,8 @@ final class RealInterceptorChain: InterceptorChain {
             size: size,
             index: index,
             interceptors: interceptors,
-            engine: engine
+            engine: engine,
+            sizeGiven: true
         )
     }
 
@@ -194,7 +194,8 @@ final class RealInterceptorChain: InterceptorChain {
             size: size,
             index: index + 1,
             interceptors: interceptors,
-            engine: engine
+            engine: engine,
+            sizeGiven: sizeGiven
         )
     }
 }

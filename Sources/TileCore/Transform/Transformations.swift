@@ -30,7 +30,10 @@ public struct ResizeTransformation: Transformation, Sendable {
             width: width.map { Dimension.pixels($0) } ?? .undefined,
             height: height.map { Dimension.pixels($0) } ?? .undefined
         )
-        let (result, _) = BitmapResampler.resample(image, targetSize: target, scale: scale, precision: .exact)
+        // With both sides given `scale` says how the shape meets the box: the result is not stretched.
+        let shaped = BitmapResampler.resolvedSize(for: target, sourceWidth: image.width, sourceHeight: image.height,
+                                                  scale: scale, precision: .inexact) ?? target
+        let (result, _) = BitmapResampler.resample(image, targetSize: shaped, scale: scale, precision: .exact)
         return result
     }
 }

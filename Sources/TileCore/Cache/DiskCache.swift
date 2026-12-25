@@ -66,10 +66,12 @@ public final class DiskCacheEditor: @unchecked Sendable {
         directory: URL,
         hashName: String,
         onFinish: @escaping @Sendable (Int64, Int64, Bool) -> Void,
-        onCommitAndOpenSnapshot: @escaping @Sendable () -> DiskCacheSnapshot?
+        onCommitAndOpenSnapshot: @escaping @Sendable () -> DiskCacheSnapshot?,
+        stored: (data: Int64, metadata: Int64) = (0, 0)
     ) {
         self.directory = directory
         self.hashName = hashName
+        (self.dataBytes, self.metadataBytes) = stored
         self.onFinish = onFinish
         self.onCommitAndOpenSnapshot = onCommitAndOpenSnapshot
         self.dataURL = directory.appendingPathComponent("\(hashName).0")
@@ -124,17 +126,15 @@ public final class DiskCacheEditor: @unchecked Sendable {
         let fileManager = FileManager.default
 
         if data {
+            // What is known of the old body goes first: cut off between the two moves, an entry has none rather than a wrong one.
+            if fileManager.fileExists(atPath: metadataURL.path) { try fileManager.removeItem(at: metadataURL) }
             try replace(temporaryDataURL, with: dataURL, fileManager: fileManager)
         }
         if metadata {
             try replace(temporaryMetadataURL, with: metadataURL, fileManager: fileManager)
         }
-        // Drop a stale metadata file when only data was rewritten.
-        if data && !metadata && fileManager.fileExists(atPath: metadataURL.path) {
-            try? fileManager.removeItem(at: metadataURL)
-        }
 
-        let (dBytes, mBytes) = lock.withLock { (dataBytes, metadataBytes) }
+        let (dBytes, mBytes) = lock.withLock { (dataBytes, data && !metadata ? 0 : metadataBytes) }
         onFinish(dBytes, mBytes, true)
     }
 
@@ -184,7 +184,7 @@ public protocol DiskCache: AnyObject, Sendable {
 /// The real `DiskCache`: SHA-256-hashed keys, `.0` (data) + `.1` (metadata)
 /// file pairs, reference-counted snapshots, per-key exclusive editors and
 /// LRU eviction by byte budget. State survives re-instantiation because the
-/// directory is rescanned on init.
+/// directory is rescanned on first use.
 public final class RealDiskCache: DiskCache, @unchecked Sendable {
     private struct Entry {
         var dataBytes: Int64 = 0
@@ -199,6 +199,9 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     private let lock = PlatformLock()
     private var entries: [String: Entry] = [:]
+    /// The bytes of `entries`, kept as they change: a full cache is not summed on every commit.
+    private var total: Int64 = 0
+    private var scanned = false
 
     /// - Parameters:
     ///   - directory: Cache directory (created if missing).
@@ -207,13 +210,12 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         self.directory = directory
         self.maxSizeValue = maxSize
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        rebuildEntries()
     }
 
     public var maxSize: Int64 { maxSizeValue }
 
     public var size: Int64 {
-        lock.withLock { totalSizeLocked() }
+        lock.withLock { scanLocked(); return total }
     }
 
     // MARK: - DiskCache
@@ -224,19 +226,20 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     public func openEditor(key: String) throws -> DiskCacheEditor? {
         let name = TileSHA256.hex(key)
-        let acquired: Bool = lock.withLock {
+        let stored: (data: Int64, metadata: Int64)? = lock.withLock {
+            scanLocked()
             if var entry = entries[name] {
-                guard entry.refCount == 0 && !entry.editorActive else { return false }
+                guard entry.refCount == 0 && !entry.editorActive else { return nil }
                 entry.editorActive = true
                 entries[name] = entry
-            } else {
-                var entry = Entry()
-                entry.editorActive = true
-                entries[name] = entry
+                return (entry.dataBytes, entry.metadataBytes)
             }
-            return true
+            var entry = Entry()
+            entry.editorActive = true
+            entries[name] = entry
+            return (0, 0)
         }
-        guard acquired else { return nil }
+        guard let stored else { return nil }
 
         return DiskCacheEditor(
             directory: directory,
@@ -250,7 +253,8 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
             },
             onCommitAndOpenSnapshot: { [weak self] in
                 self?.openSnapshot(hashName: name)
-            }
+            },
+            stored: stored
         )
     }
 
@@ -261,11 +265,13 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         let metadataURL = directory.appendingPathComponent("\(name).1")
 
         return lock.withLock {
+            scanLocked()
             guard let entry = entries[name] else { return false }
             guard entry.refCount == 0 && !entry.editorActive else { return false }
             try? fileManager.removeItem(at: dataURL)
             try? fileManager.removeItem(at: metadataURL)
             entries[name] = nil
+            total -= entry.dataBytes + entry.metadataBytes
             return true
         }
     }
@@ -273,7 +279,9 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
     public func clear() throws {
         let fileManager = FileManager.default
         let toRemove: [URL] = lock.withLock {
+            scanned = true
             entries.removeAll()
+            total = 0
             return directoryContents(fileManager: fileManager)
         }
         for url in toRemove {
@@ -285,6 +293,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     private func openSnapshot(hashName name: String) -> DiskCacheSnapshot? {
         let acquired: Bool = lock.withLock {
+            scanLocked()
             guard var entry = entries[name], !entry.editorActive else { return false }
             entry.refCount += 1
             entry.lastAccess = Date()
@@ -322,6 +331,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         lock.withLock {
             var entry = entries[name] ?? Entry()
             entry.editorActive = false
+            total += dataBytes + metadataBytes - entry.dataBytes - entry.metadataBytes
             entry.dataBytes = dataBytes
             entry.metadataBytes = metadataBytes
             entry.lastAccess = Date()
@@ -350,14 +360,16 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         let fileManager = FileManager.default
         while true {
             let victim: String? = lock.withLock {
-                guard totalSizeLocked() > maxSizeValue else { return nil }
+                guard total > maxSizeValue else { return nil }
                 // Least recently used, unreferenced, unedited entry.
-                let candidate = entries
-                    .filter { $0.value.refCount == 0 && !$0.value.editorActive }
-                    .min { $0.value.lastAccess < $1.value.lastAccess }
-                guard let candidate else { return nil }
-                entries[candidate.key] = nil
-                return candidate.key
+                var oldest: (name: String, entry: Entry)?
+                for (name, entry) in entries where entry.refCount == 0 && !entry.editorActive {
+                    if oldest == nil || entry.lastAccess < oldest!.entry.lastAccess { oldest = (name, entry) }
+                }
+                guard let oldest else { return nil }
+                entries[oldest.name] = nil
+                total -= oldest.entry.dataBytes + oldest.entry.metadataBytes
+                return oldest.name
             }
             guard let victim else { return }
             try? fileManager.removeItem(at: directory.appendingPathComponent("\(victim).0"))
@@ -365,14 +377,12 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         }
     }
 
-    private func totalSizeLocked() -> Int64 {
-        entries.values.reduce(0) { $0 + $1.dataBytes + $1.metadataBytes }
-    }
-
-    private func rebuildEntries() {
+    /// Reads the folder on the first use, which is off the main thread, rather than where the cache is made.
+    private func scanLocked() {
+        guard !scanned else { return }
+        scanned = true
         let fileManager = FileManager.default
-        lock.withLock {
-            entries.removeAll()
+        do {
             let files = directoryContents(fileManager: fileManager)
             // Downloads that were cut off when the app stopped.
             for url in files where ["download", "tmp"].contains(url.pathExtension) || url.pathExtension.hasPrefix("part-") {
@@ -396,6 +406,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
                     entry.metadataBytes = fileSize(attributes)
                 }
                 entries[name] = entry
+                total += entry.dataBytes + entry.metadataBytes
             }
         }
     }
