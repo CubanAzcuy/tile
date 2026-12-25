@@ -337,6 +337,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             request.headers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n"),
             request.diskCachePolicy.rawValue,
             request.memoryCachePolicy.rawValue,
+            request.networkCachePolicy.rawValue,
             request.diskCacheKey ?? "",
             request.memoryCacheKey.map { "\($0.key) \($0.extras.sorted { $0.key < $1.key })" } ?? "",
         ].joined(separator: "|")
@@ -347,6 +348,7 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
         // The fetcher reads the request's own policy, so the loader's default goes into it.
         let request = request.priority(box.priority)
             .diskCachePolicy(effectivePolicy(request.diskCachePolicy, default: defaultDiskCachePolicy))
+            .networkCachePolicy(effectivePolicy(request.networkCachePolicy, default: defaultNetworkCachePolicy))
         do {
             try Task.checkCancellation()
 

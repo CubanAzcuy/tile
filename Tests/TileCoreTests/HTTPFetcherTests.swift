@@ -161,6 +161,21 @@ final class HTTPFetcherTests: XCTestCase {
         XCTAssertEqual(success.dataSource, .disk)
     }
 
+    /// Coil's NetworkFetcher: only-if-cached, max-stale.
+    func testWithoutTheNetworkWhatIsStoredHasToDo() async throws {
+        let client = MockNetworkClient(fallbackBody: tinyPNG)
+        client.enqueue(statusCode: 200, headers: ["Cache-Control": "max-age=0"], body: tinyPNG)
+        let loader = makeLoader(diskCache: makeDiskCache(), client: client)
+        defer { loader.shutdown() }
+        let stored = URL(string: "https://example.com/stored.png")!, unknown = URL(string: "https://example.com/unknown.png")!
+        _ = await loader.execute(pngRequest(url: stored))
+        XCTAssertEqual(client.executedCallCount, 1)
+        let old = await loader.execute(pngRequest(url: stored).networkCachePolicy(.disabled)), none = await loader.execute(pngRequest(url: unknown).networkCachePolicy(.disabled))
+        XCTAssertEqual(old.success?.dataSource, .disk)
+        XCTAssertNil(none.success)
+        XCTAssertEqual(client.executedCallCount, 1)
+    }
+
     func testStaleEntrySendsIfNoneMatchAndHandles304() async throws {
         let client = MockNetworkClient(fallbackBody: tinyPNG)
         client.enqueue(statusCode: 200, headers: ["ETag": "\"v1\"", "Cache-Control": "max-age=0"], body: tinyPNG)

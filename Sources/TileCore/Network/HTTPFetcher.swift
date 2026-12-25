@@ -63,7 +63,8 @@ public struct HTTPFetcher: Fetcher {
         if request.diskCachePolicy.readEnabled,
            let snapshot = try? diskCache.openSnapshot(key: key) {
             if let metadata = decodeMetadata(snapshot) {
-                if metadata.isFresh() {
+                // Without the network what is stored has to do, old or not (Coil: only-if-cached, max-stale).
+                if metadata.isFresh() || !request.networkCachePolicy.readEnabled {
                     return .source(
                         .file(snapshot.dataURL, diskCacheSnapshot: snapshot, mimeType: mimeType),
                         mimeType: mimeType,
@@ -92,6 +93,9 @@ public struct HTTPFetcher: Fetcher {
         snapshot: DiskCacheSnapshot? = nil,
         existingMetadata: CachedHTTPMetadata? = nil
     ) async throws -> FetchResult {
+        guard request.networkCachePolicy.readEnabled else {
+            throw TileError.networkError(statusCode: 504, message: "The request may not use the network, and the picture isn't stored")
+        }
         var requestHeaders = request.headers
         for (name, value) in conditionalHeaders {
             requestHeaders[name] = value
