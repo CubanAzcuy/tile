@@ -1,0 +1,29 @@
+name: Bug
+description: Something doesn't work, or differs from Compose
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      description: If Compose does it differently, say how. A picture or video helps.
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that shows it
+      render: swift
+    validations: { required: true }
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options: [iPhone, iPad, Mac, Apple TV, Android, Linux]
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Swift Multiplatform (version or commit), system, device, Xcode
+    validations: { required: true }

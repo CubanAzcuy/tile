@@ -1,5 +1,8 @@
 # Tile
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+![State: experimental](https://img.shields.io/badge/state-experimental-orange)
+
 Image loading for [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform) apps on iPhone, iPad, Mac, Apple TV, Android and Linux. The API follows [Coil 3](https://github.com/coil-kt/coil).
 
 > [!WARNING]
@@ -56,3 +59,9 @@ swift test
 ```
 
 On Android and Linux, `COMPOSE_FOUNDATION=0` builds it without Foundation, which keeps an app much smaller. Set it when you build the app.
+
+## License
+
+[Apache License 2.0](LICENSE).
+
+Want to help? See [Contributing](CONTRIBUTING.md).

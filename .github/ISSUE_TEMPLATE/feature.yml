@@ -1,0 +1,13 @@
+name: Something is missing
+description: A part of Compose, or something of a platform
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you need, and what for?
+    validations: { required: true }
+  - type: input
+    id: compose
+    attributes:
+      label: Compose's name or link for it, if it has one
