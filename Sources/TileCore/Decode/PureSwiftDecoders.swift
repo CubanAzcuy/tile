@@ -536,14 +536,14 @@ public final class PPMDecoder: ImageDecoder, Sendable {
             )
         } else {
             for index in 0..<sampleCount {
-                samples[index] = UInt8(min(try scanner.nextInt(), maxval))
+                samples[index] = UInt8(max(0, min(try scanner.nextInt(), maxval)))
             }
         }
 
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         for pixel in 0..<(width * height) {
             for channel in 0..<3 {
-                let value = Int(samples[pixel * 3 + channel])
+                let value = min(Int(samples[pixel * 3 + channel]), maxval)
                 rgba[pixel * 4 + channel] = UInt8((value * 255 + maxval / 2) / maxval)
             }
             rgba[pixel * 4 + 3] = 255
@@ -872,40 +872,32 @@ public final class GIFDecoder: ImageDecoder, Sendable {
     }
 
     public func decode() async throws -> DecodeResult {
-        let parsed = try Self.decodeGIF(try source.readData())
+        let options = self.options
+        // Each frame gets the size it is shown in as soon as it is made, so that a long animation never is in memory at full size.
+        let parsed = try Self.decodeGIF(try source.readData()) { frame in
+            guard let (width, height) = Self.shownSize(width: frame.width, height: frame.height, options: options) else { return frame }
+            return BitmapResampler.resample(frame, targetSize: ImageSize(width: .pixels(width), height: .pixels(height)),
+                                            scale: .fit, precision: .exact).0
+        }
         if parsed.frames.count == 1 {
             return finalizeDecode(parsed.frames[0].image, options: options)
         }
 
-        var frames = parsed.frames
-        var isSampled = false
-        if
-            let target = BitmapResampler.resolvedSize(
-                for: options.size,
-                sourceWidth: parsed.width,
-                sourceHeight: parsed.height,
-                scale: options.scale,
-                precision: options.precision
-            ),
-            let outWidth = target.width.pixelValue,
-            let outHeight = target.height.pixelValue,
-            outWidth != parsed.width || outHeight != parsed.height
-        {
-            frames = frames.map { frame in
-                let (resized, _) = BitmapResampler.resample(
-                    frame.image,
-                    targetSize: ImageSize(width: .pixels(outWidth), height: .pixels(outHeight)),
-                    scale: .fit,
-                    precision: .exact
-                )
-                return AnimatedFrame(image: resized, duration: frame.duration)
-            }
-            isSampled = outWidth < parsed.width || outHeight < parsed.height
-        }
+        let shown = Self.shownSize(width: parsed.width, height: parsed.height, options: options)
+        let isSampled = shown.map { $0.width < parsed.width || $0.height < parsed.height } ?? false
         return DecodeResult(
-            image: AnimatedTileImage(frames: frames, loopCount: parsed.loopCount),
+            image: AnimatedTileImage(frames: parsed.frames, loopCount: parsed.loopCount),
             isSampled: isSampled
         )
+    }
+
+    /// The size an animation's frames are made in; nil when that is the file's own.
+    private static func shownSize(width: Int, height: Int, options: DecodeOptions) -> (width: Int, height: Int)? {
+        guard let target = BitmapResampler.resolvedSize(for: options.size, sourceWidth: width, sourceHeight: height,
+                                                        scale: options.scale, precision: options.precision),
+              let outWidth = target.width.pixelValue, let outHeight = target.height.pixelValue,
+              outWidth != width || outHeight != height else { return nil }
+        return (outWidth, outHeight)
     }
 
     struct ParsedGIF {
@@ -915,7 +907,8 @@ public final class GIFDecoder: ImageDecoder, Sendable {
         var height: Int
     }
 
-    static func decodeGIF(_ data: Data) throws -> ParsedGIF {
+    /// `prepare` gets each frame, once there is a second one. Frames that would take the animation past `maxDecodedPixels` are left out.
+    static func decodeGIF(_ data: Data, prepare: (BitmapImage) -> BitmapImage = { $0 }) throws -> ParsedGIF {
         let bytes = [UInt8](data)
         guard bytes.count >= 13 else {
             throw TileError.decodeFailed("GIF: truncated header")
@@ -1022,6 +1015,12 @@ public final class GIFDecoder: ImageDecoder, Sendable {
                 }
 
             case 0x2C: // image descriptor
+                try Task.checkCancellation()
+                if frames.count == 1 { frames[0] = AnimatedFrame(image: prepare(frames[0].image), duration: frames[0].duration) }
+                if let last = frames.last, (frames.count + 1) * last.image.width * last.image.height > maxDecodedPixels {
+                    finished = true             // no room for more: it plays what there is
+                    continue
+                }
                 let frameLeft = try read16()
                 let frameTop = try read16()
                 let frameWidth = try read16()
@@ -1093,13 +1092,9 @@ public final class GIFDecoder: ImageDecoder, Sendable {
                     alphaIndex += 4
                 }
 
+                let whole = BitmapFactory.premultipliedBitmap(width: canvasWidth, height: canvasHeight, rgba: canvas, hasAlpha: frameHasAlpha)
                 frames.append(AnimatedFrame(
-                    image: BitmapFactory.premultipliedBitmap(
-                        width: canvasWidth,
-                        height: canvasHeight,
-                        rgba: canvas,
-                        hasAlpha: frameHasAlpha
-                    ),
+                    image: frames.isEmpty ? whole : prepare(whole),
                     duration: clampedFrameDelay(pendingDelay)
                 ))
 

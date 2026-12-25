@@ -23,6 +23,28 @@ final class MemoryCacheTests: XCTestCase {
         MemoryCacheKey(key: name)
     }
 
+    func testAnEntryPutAgainCountsItsNewSize() {
+        let cache = RealMemoryCache(maxSize: 5000)
+        cache[key("a")] = MemoryCacheEntry(image: TestImage(byteCount: 100))
+        cache[key("a")] = MemoryCacheEntry(image: TestImage(byteCount: 1000))
+        cache[key("b")] = MemoryCacheEntry(image: TestImage(byteCount: 10))
+        XCTAssertEqual(cache.size, 1010)
+        XCTAssertTrue(cache.remove(key("a")))
+        XCTAssertEqual(cache.size, 10)
+    }
+
+    func testClearFreesThePictures() {
+        let cache = RealMemoryCache(maxSize: 5000)
+        weak var first: TestImage?, second: TestImage?
+        do {
+            let a = TestImage(byteCount: 10), b = TestImage(byteCount: 10)
+            first = a; second = b
+            cache[key("a")] = MemoryCacheEntry(image: a); cache[key("b")] = MemoryCacheEntry(image: b)
+        }
+        cache.clear()
+        XCTAssertNil(first); XCTAssertNil(second)
+    }
+
     // MARK: - LRU eviction order
 
     func testLRUEvictionOrder() {

@@ -423,7 +423,27 @@ final class DecoderTests: XCTestCase {
         XCTAssertEqual([translucent.r, translucent.g, translucent.b, translucent.a], [128, 0, 0, 128])
     }
 
+    func testPPMSamplesOutsideTheirRange() async throws {
+        let high = try await decode(PPMDecoderFactory(), Data(Array("P6 1 1 1\n".utf8) + [255, 255, 255]))
+        XCTAssertEqual(pixel(try XCTUnwrap(high.image as? BitmapImage), x: 0, y: 0).r, 255)
+        let low = try await decode(PPMDecoderFactory(), Data(Array("P3 1 1 255 -1 0 0".utf8)))
+        XCTAssertEqual(pixel(try XCTUnwrap(low.image as? BitmapImage), x: 0, y: 0).r, 0)
+    }
+
     // MARK: GIF
+
+    /// A small file whose frames would take gigabytes.
+    func testAGIFStopsWhereItsFramesNoLongerFit() async throws {
+        var bytes: [UInt8] = Array("GIF89a".utf8) + le16(4000) + le16(4000) + [0x81, 0, 0] + [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
+        for _ in 0..<20 { bytes += [0x2C] + le16(0) + le16(0) + le16(1) + le16(1) + [0, 2] + subBlocks(gifLZW(indices: [1], minCodeSize: 2)) }
+        let whole = try await decode(GIFDecoderFactory(), Data(bytes + [0x3B]))
+        XCTAssertEqual((whole.image as? AnimatedTileImage)?.frames.count, 4, "4 of 16 megapixels fit in 64")
+        let small = try await decode(GIFDecoderFactory(), Data(bytes + [0x3B]), options: DecodeOptions(size: ImageSize(width: .pixels(40), height: .pixels(40))))
+        let frames = try XCTUnwrap(small.image as? AnimatedTileImage).frames
+        XCTAssertEqual(frames.count, 20)
+        XCTAssertEqual(frames.map(\.image.width), Array(repeating: 40, count: 20))
+        XCTAssertTrue(small.isSampled)
+    }
 
     func testGIFSingleFrame() async throws {
         let data = makeGIF(

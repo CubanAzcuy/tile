@@ -75,8 +75,9 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
     private final class Node {
         let key: MemoryCacheKey
         var entry: MemoryCacheEntry
-        let byteCount: Int
-        var prev: Node?
+        var byteCount: Int
+        /// Weak: neighbours that hold each other would never be freed.
+        weak var prev: Node?
         var next: Node?
 
         init(key: MemoryCacheKey, entry: MemoryCacheEntry) {
@@ -168,6 +169,7 @@ public final class RealMemoryCache: MemoryCache, @unchecked Sendable {
             if let node = strong[key] {
                 strongSize += entry.byteCount - node.byteCount
                 node.entry = entry
+                node.byteCount = entry.byteCount
                 moveToFront(node)
             } else {
                 insertNode(Node(key: key, entry: entry))
