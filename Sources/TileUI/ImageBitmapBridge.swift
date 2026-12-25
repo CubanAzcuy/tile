@@ -30,7 +30,8 @@ public extension TileImage {
             return nil
         }
         guard let cgImage = bitmap.makeCGImage() else { return nil }
-        return ImageBitmap(cgImage: cgImage, density: CGFloat(max(bitmap.density, 0.01)))
+        // Without a density of its own a pixel is a pixel of the screen, as on Android.
+        return ImageBitmap(cgImage: cgImage, density: bitmap.density == 1 ? ImageBitmap.screenDensity : CGFloat(max(bitmap.density, 0.01)))
         #else
         if let ready = self as? AndroidTileImage { return ready.bitmap }
         let source: BitmapImage? = (self as? AnimatedTileImage)?.frames.first?.image ?? (self as? BitmapImage)
