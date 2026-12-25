@@ -18,6 +18,27 @@ final class DiskCacheTests: XCTestCase {
         RealDiskCache(directory: directory, maxSize: maxSize)
     }
 
+    // MARK: - Leftovers
+
+    func testLeftoversOfACutOffWriteAreRemovedAtTheStart() throws {
+        let first = makeCache()
+        guard let editor = try first.openEditor(key: "kept") else { return XCTFail("editor must open") }
+        try editor.writeData(Data("payload".utf8))
+        try editor.writeMetadata(Data("{}".utf8))
+        try editor.commit()
+        for name in ["a.tmp", "b.download", "alone.1"] {
+            try Data("x".utf8).write(to: directory.appendingPathComponent(name))
+        }
+
+        let cache = makeCache()
+        let snapshot = try cache.openSnapshot(key: "kept")
+        XCTAssertNotNil(snapshot)
+        XCTAssertNotNil(try snapshot?.readMetadata())
+        snapshot?.close()
+        let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertFalse(left.contains { $0.hasSuffix(".tmp") || $0.hasSuffix(".download") || $0 == "alone.1" }, "\(left)")
+    }
+
     // MARK: - Editor commit / abort
 
     func testEditorCommitWritesDataAndMetadata() throws {

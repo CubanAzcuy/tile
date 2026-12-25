@@ -375,7 +375,12 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
             entries.removeAll()
             let files = directoryContents(fileManager: fileManager)
             // Downloads that were cut off when the app stopped.
-            for url in files where url.pathExtension == "download" || url.pathExtension.hasPrefix("part-") {
+            for url in files where ["download", "tmp"].contains(url.pathExtension) || url.pathExtension.hasPrefix("part-") {
+                try? fileManager.removeItem(at: url)
+            }
+            // What is known about a picture that isn't there.
+            for url in files where url.pathExtension == "1"
+                && !fileManager.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("0").path) {
                 try? fileManager.removeItem(at: url)
             }
             for url in files where url.pathExtension == "0" {
