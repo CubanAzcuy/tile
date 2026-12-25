@@ -26,6 +26,8 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     private var crossfadeTask: Task<Void, Never>?
     private var conversion: Task<Void, Never>?
     private var animation: AnimatedImagePainter?
+    /// The controller's revision that is on screen. Used on the main thread.
+    private var shownRevision = -1
 
     public init(
         placeholder: Painter? = nil,
@@ -50,34 +52,39 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
         request: ImageRequest,
         imageLoader: (any ImageLoader)? = nil,
         equalityDelegate: (any AsyncImageModelEqualityDelegate)? = nil,
+        previewHandler: (any AsyncImagePreviewHandler)? = nil,
         onState: (@MainActor @Sendable (AsyncImageLoadState) -> Void)? = nil
     ) {
         controller.onState = { [weak self] newState in
             onState?(newState)
-            self?.handle(newState)
+            self?.showState()
         }
         controller.update(
             request: request,
             imageLoader: imageLoader,
-            equalityDelegate: equalityDelegate
+            equalityDelegate: equalityDelegate,
+            previewHandler: previewHandler
         )
-        // Replay the current state so a synchronous memory-cache hit installed
-        // during `update` paints on frame 0.
-        handle(controller.state.untrackedValue)
+        // A first composition shows the placeholder, or a picture found in memory, in its first frame.
+        showState()
     }
 
-    /// Converts a controller state into a drawable painter. Synchronous when
+    /// Converts the controller's state into a drawable painter. Synchronous when
     /// already on the main thread (frame-0 cache hits), otherwise hops there.
-    private func handle(_ newState: AsyncImageLoadState) {
+    private func showState() {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { apply(newState) }
+            MainActor.assumeIsolated { apply() }
         } else {
-            Task { @MainActor in apply(newState) }
+            Task { @MainActor in apply() }
         }
     }
 
+    /// Each state is shown once: composing again must not convert the picture, fade it or start its animation again.
     @MainActor
-    private func apply(_ newState: AsyncImageLoadState) {
+    private func apply() {
+        guard shownRevision != controller.revision else { return }
+        shownRevision = controller.revision
+        let newState = controller.state.untrackedValue
         cancelResult()          // a result of the request before this one must not appear any more
         switch newState {
         case .empty:
@@ -93,10 +100,10 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
             // Cache hits convert synchronously so frame-0 rendering has no async gap; fetched images convert and upload
             // off the main thread.
             if result.dataSource == .memoryCache {
-                show(result.image, result.image.toSwiftMultiplatformBitmap(), fade: false)
+                show(result.image, result.image.keptSwiftMultiplatformBitmap(), fade: false)
             } else {
                 conversion = Task { @MainActor [weak self] in
-                    let bitmap = await result.image.prepareSwiftMultiplatformBitmap()
+                    let bitmap = await result.image.prepareKeptSwiftMultiplatformBitmap()
                     if !Task.isCancelled { self?.show(result.image, bitmap, fade: true) }
                 }
             }
@@ -181,6 +188,7 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     }
 
     public func onForgotten() {
+        shownRevision = -1          // remembered again, it shows its state again
         cancelResult()
         cancelCrossfade()
         controller.onForgotten()
@@ -210,6 +218,8 @@ public func rememberAsyncImagePainter(
     line: UInt = #line,
     column: UInt = #column
 ) -> AsyncImagePainter {
+    let loader = imageLoader ?? LocalImageLoader.current
+    let previewHandler = LocalAsyncImagePreviewHandler.current
     let painter = remember(file: file, line: line, column: column) {
         AsyncImagePainter(
             placeholder: placeholder,
@@ -221,8 +231,9 @@ public func rememberAsyncImagePainter(
     }
     painter.bind(
         request: request,
-        imageLoader: imageLoader,
+        imageLoader: loader,
         equalityDelegate: equalityDelegate,
+        previewHandler: previewHandler,
         onState: onState
     )
     return painter

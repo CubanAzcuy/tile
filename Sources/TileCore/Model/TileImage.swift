@@ -74,6 +74,20 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
     private var cachedCGImage: CGImage?
     #endif
 
+    /// What the UI made of this picture to draw it with. Kept here, so a cached picture is converted and uploaded once,
+    /// and goes when the picture goes.
+    private let drawableLock = PlatformLock()
+    private var keptDrawable: AnyObject?
+    package func drawable<T: AnyObject>(_ make: () -> T?) -> T? {
+        if let kept = drawableLock.withLock({ keptDrawable }) as? T { return kept }
+        guard let made = make() else { return nil }
+        return drawableLock.withLock {
+            if let kept = keptDrawable as? T { return kept }        // made at the same time on another thread
+            keptDrawable = made
+            return made
+        }
+    }
+
     /// Designated initializer.
     ///
     /// - Parameters:

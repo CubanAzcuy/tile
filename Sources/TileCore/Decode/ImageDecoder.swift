@@ -5,7 +5,9 @@ import Foundation
 #endif
 
 /// Options controlling how a decoder produces its output bitmap.
-public struct DecodeOptions: Sendable, Hashable {
+public struct DecodeOptions: Sendable {
+    /// The request being loaded: its headers, cache policies and keys. `nil` outside a load.
+    public var request: ImageRequest?
     /// Requested output size; `.original` decodes at the intrinsic size.
     public var size: ImageSize
     /// How the source is fitted into `size` when both axes are constrained.
@@ -20,12 +22,28 @@ public struct DecodeOptions: Sendable, Hashable {
         size: ImageSize = .original,
         scale: Scale = .fit,
         precision: Precision = .automatic,
-        allowHardware: Bool = true
+        allowHardware: Bool = true,
+        request: ImageRequest? = nil
     ) {
+        self.request = request
         self.size = size
         self.scale = scale
         self.precision = precision
         self.allowHardware = allowHardware
+    }
+}
+
+/// Two options are equal when they produce the same picture; the request they came from does not count.
+extension DecodeOptions: Hashable {
+    public static func == (lhs: DecodeOptions, rhs: DecodeOptions) -> Bool {
+        lhs.size == rhs.size && lhs.scale == rhs.scale && lhs.precision == rhs.precision && lhs.allowHardware == rhs.allowHardware
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(size)
+        hasher.combine(scale)
+        hasher.combine(precision)
+        hasher.combine(allowHardware)
     }
 }
 

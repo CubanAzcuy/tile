@@ -57,8 +57,8 @@ public enum SingletonImageLoader {
 }
 
 public extension ImageLoaderBuilder {
-    /// What an app on this platform wants by default. On Android: the system's decoders (JPEG, WebP, HEIF, AVIF) and a
-    /// disk cache in the app's cache folder. Elsewhere it changes nothing.
+    /// What an app on this platform wants by default: a disk cache in the app's cache folder, unless it has one, and on
+    /// Android the system's decoders (JPEG, WebP, HEIF, AVIF).
     @discardableResult
     func platformDefaults() -> ImageLoaderBuilder {
         #if os(Android) || os(Linux)
@@ -66,12 +66,16 @@ public extension ImageLoaderBuilder {
         if diskCache == nil, let folder = androidCacheFolder() {
             diskCache(RealDiskCache(directory: folder.appendingPathComponent("tile_images")))
         }
+        #else
+        if diskCache == nil {
+            diskCache(RealDiskCache(directory: PlatformPaths.defaultCacheDirectory(subdirectory: "tile_images")))
+        }
         #endif
         return self
     }
 }
 
 /// The `ImageLoader` used when a composable does not receive one explicitly.
-public nonisolated(unsafe) let LocalImageLoader: CompositionLocal<any ImageLoader> = staticCompositionLocalOf {
-    SingletonImageLoader.get()
+public nonisolated(unsafe) let LocalImageLoader: CompositionLocal<any ImageLoader> = staticCompositionLocalWithComputedDefaultOf { _ in
+    SingletonImageLoader.get()          // asked each time: `SingletonImageLoader.set` may come after the first read
 }

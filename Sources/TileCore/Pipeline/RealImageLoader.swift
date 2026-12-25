@@ -50,6 +50,8 @@ final class CoalescingTaskManager: @unchecked Sendable {
         var subscribers: [Subscriber] = []
         var finishedResult: ImageResult?
         var done = false
+        /// Cancelled, because nobody waited for it any more: whoever comes now needs a new one.
+        var abandoned = false
         let lock = PlatformLock()
 
         init(key: String, request: ImageRequest, priority: RequestPriority, manager: CoalescingTaskManager) {
@@ -57,6 +59,15 @@ final class CoalescingTaskManager: @unchecked Sendable {
             self.request = request
             self.box = RequestPriorityBox(priority)
             self.manager = manager
+        }
+
+        /// Adds a subscriber, unless the task has ended or was given up.
+        func join(_ subscriber: Subscriber) -> Bool {
+            lock.withLock {
+                guard !done, !abandoned else { return false }
+                subscribers.append(subscriber)
+                return true
+            }
         }
 
         /// Publishes the shared result to every remaining subscriber.
@@ -93,12 +104,14 @@ final class CoalescingTaskManager: @unchecked Sendable {
         )
         if Task.isCancelled { return cancelledResult }
 
+        let subscriber = Subscriber()
         let shared: SharedTask = lock.withLock {
-            if let existing = tasks[key], !existing.done {
+            if let existing = tasks[key], existing.join(subscriber) {
                 existing.box.escalate(priority)
                 return existing
             }
             let shared = SharedTask(key: key, request: request, priority: priority, manager: self)
+            shared.subscribers.append(subscriber)
             shared.task = Task { [operation, box = shared.box, shared] in
                 let result = await operation(box)
                 shared.complete(result)
@@ -108,7 +121,6 @@ final class CoalescingTaskManager: @unchecked Sendable {
             return shared
         }
 
-        let subscriber = Subscriber()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<ImageResult, Never>) in
                 var early: ImageResult?
@@ -119,7 +131,6 @@ final class CoalescingTaskManager: @unchecked Sendable {
                         early = shared.finishedResult ?? cancelledResult
                     } else {
                         subscriber.continuation = continuation
-                        shared.subscribers.append(subscriber)
                     }
                 }
                 if let early {
@@ -136,6 +147,7 @@ final class CoalescingTaskManager: @unchecked Sendable {
                     subscriber.continuation = nil
                     if shared.subscribers.isEmpty && !shared.done {
                         // Last active subscriber is gone: tear down the task.
+                        shared.abandoned = true
                         shared.task?.cancel()
                     }
                 }
@@ -269,6 +281,10 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
         lookupMemoryCache(request: request, size: (request.sizeResolver as? FixedSizeResolver)?.size ?? .original)
     }
 
+    public func memoryCacheHit(for request: ImageRequest, size: ImageSize) -> SuccessResult? {
+        lookupMemoryCache(request: request, size: size)
+    }
+
     public func shutdown() {
         taskManager.shutdown()
     }
@@ -317,12 +333,20 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             request.precision.rawValue,
             request.transformations.map(\.cacheKey).joined(separator: "+"),
             request.allowHardware ? "hw" : "sw",
+            // What is sent and where it is stored: two requests that differ in these do not share a load.
+            request.headers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n"),
+            request.diskCachePolicy.rawValue,
+            request.memoryCachePolicy.rawValue,
+            request.diskCacheKey ?? "",
+            request.memoryCacheKey.map { "\($0.key) \($0.extras.sorted { $0.key < $1.key })" } ?? "",
         ].joined(separator: "|")
     }
 
     /// The pipeline body, executed once per coalescing key.
     func run(request: ImageRequest, size: ImageSize, box: RequestPriorityBox) async -> ImageResult {
+        // The fetcher reads the request's own policy, so the loader's default goes into it.
         let request = request.priority(box.priority)
+            .diskCachePolicy(effectivePolicy(request.diskCachePolicy, default: defaultDiskCachePolicy))
         do {
             try Task.checkCancellation()
 
@@ -330,7 +354,8 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
                 size: size,
                 scale: request.scale,
                 precision: request.precision,
-                allowHardware: request.allowHardware
+                allowHardware: request.allowHardware,
+                request: request
             )
             var data = request.data
             for mapper in components.mappers {
@@ -432,7 +457,8 @@ public final class RealImageLoader: ImageLoader, @unchecked Sendable {
             size: size,
             scale: request.scale,
             precision: request.precision,
-            allowHardware: request.allowHardware
+            allowHardware: request.allowHardware,
+            request: request
         )
         var data = request.data
         for mapper in components.mappers {

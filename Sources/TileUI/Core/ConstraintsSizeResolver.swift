@@ -39,6 +39,10 @@ public final class ConstraintsSizeResolver: SizeResolver, @unchecked Sendable {
     private var resolvedSize: ImageSize?
     private var waiters: [SizeWaiter] = []
 
+    /// Called on the thread of layout with each new size, before those who wait for it go on.
+    var onSize: ((ImageSize) -> Void)?
+    var currentSize: ImageSize? { lock.withLock { resolvedSize } }
+
     public init() {}
 
     /// Resolves the size and wakes every awaiting `size()` call.
@@ -47,8 +51,13 @@ public final class ConstraintsSizeResolver: SizeResolver, @unchecked Sendable {
             width: width.map(Dimension.pixels) ?? .undefined,
             height: height.map(Dimension.pixels) ?? .undefined
         )
-        let pending: [SizeWaiter] = lock.withLock {
+        let isNew = lock.withLock {
+            guard resolvedSize != size else { return false }
             resolvedSize = size
+            return true
+        }
+        if isNew { onSize?(size) }
+        let pending: [SizeWaiter] = lock.withLock {
             let pending = waiters
             waiters.removeAll()
             return pending

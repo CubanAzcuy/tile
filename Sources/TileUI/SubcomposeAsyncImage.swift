@@ -71,32 +71,39 @@ public func SubcomposeAsyncImage(
     )
     // Reading the state subscribes this scope, so a state transition
     // recomposes (and thereby re-measures) only this layout.
-    let state = painter.state.value
-    let scope = SubcomposeAsyncImageScope(
-        painter: painter,
-        state: state,
-        contentDescription: contentDescription,
-        alignment: alignment,
-        contentScale: contentScale,
-        alpha: alpha,
-        colorFilter: colorFilter
-    )
+    _ = painter.state.value
     SubcomposeLayout(m, file: file, line: line, column: column) { measureScope, constraints in
+        // Read here: the size `m` just gave may have found the picture in memory.
+        let state = painter.state.value
+        let scope = SubcomposeAsyncImageScope(
+            painter: painter,
+            state: state,
+            contentDescription: contentDescription,
+            alignment: alignment,
+            contentScale: contentScale,
+            alpha: alpha,
+            colorFilter: colorFilter
+        )
         let measurables: [Measurable]
         switch state {
         case .empty, .loading:
-            measurables = measureScope.subcompose(SubcomposeSlot.loading) { loading?(scope) }
+            measurables = measureScope.subcompose(SubcomposeSlot.loading) {
+                Box(contentAlignment: alignment, propagateMinConstraints: true) { loading?(scope) }
+            }
         case .success(let result):
             measurables = measureScope.subcompose(SubcomposeSlot.success) {
-                if let success { success(scope, result) } else { SubcomposeAsyncImageContent(scope: scope) }
+                Box(contentAlignment: alignment, propagateMinConstraints: true) {
+                    if let success { success(scope, result) } else { SubcomposeAsyncImageContent(scope: scope) }
+                }
             }
         case .error(let result):
             measurables = measureScope.subcompose(SubcomposeSlot.error) {
-                if let error { error(scope, result) } else { SubcomposeAsyncImageContent(scope: scope) }
+                Box(contentAlignment: alignment, propagateMinConstraints: true) {
+                    if let error { error(scope, result) } else { SubcomposeAsyncImageContent(scope: scope) }
+                }
             }
         }
-        let loose = Constraints(minW: 0, maxW: constraints.maxW, minH: 0, maxH: constraints.maxH)
-        let placeables = measurables.map { $0.measure(loose) }
+        let placeables = measurables.map { $0.measure(constraints) }
         let w = constraints.constrainWidth(placeables.map(\.width).max() ?? 0)
         let h = constraints.constrainHeight(placeables.map(\.height).max() ?? 0)
         return measureScope.layout(w, h) { _ in

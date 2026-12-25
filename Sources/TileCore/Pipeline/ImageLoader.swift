@@ -23,9 +23,18 @@ public protocol ImageLoader: AnyObject, Sendable {
     /// Returns `nil` unless the request is already fully cached.
     func memoryCacheHit(for request: ImageRequest) -> SuccessResult?
 
+    /// The same for a size that is known only now, from layout: it also finds pictures made smaller while decoding.
+    func memoryCacheHit(for request: ImageRequest, size: ImageSize) -> SuccessResult?
+
     /// Cancels in-flight work and releases resources. The loader is unusable
     /// afterwards.
     func shutdown()
+}
+
+public extension ImageLoader {
+    func memoryCacheHit(for request: ImageRequest, size: ImageSize) -> SuccessResult? {
+        memoryCacheHit(for: request.resized(size))
+    }
 }
 
 /// A handle on an enqueued load. `dispose()` cancels the load; the `result`

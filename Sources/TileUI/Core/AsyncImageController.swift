@@ -25,6 +25,9 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
     /// Called on the main thread after each state transition.
     public var onState: (@MainActor @Sendable (AsyncImageLoadState) -> Void)?
 
+    /// Counts the changes of `state`. Used on the main thread.
+    private(set) var revision = 0
+
     private let lock = PlatformLock()
     private var request: ImageRequest?
     private var imageLoader: (any ImageLoader)?
@@ -67,8 +70,11 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
         let alreadyRemembered = isRemembered
         lock.unlock()
 
+        // The size may come later, from layout. A picture in memory is then shown in that same frame.
+        (newRequest.sizeResolver as? ConstraintsSizeResolver)?.onSize = { [weak self] in self?.sizeKnown($0) }
+
         // Synchronous fast path: no `.loading` flash for warm-cache hits.
-        if let hit = loader.memoryCacheHit(for: newRequest) {
+        if let hit = cached(newRequest, in: loader) {
             lock.withLock { isResolved = true }
             setState(.success(hit))
             return
@@ -89,7 +95,7 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
         }
         lock.unlock()
 
-        if let hit = loader.memoryCacheHit(for: current) {
+        if let hit = cached(current, in: loader) {
             lock.withLock { isResolved = true }
             setState(.success(hit))
             return
@@ -122,7 +128,7 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
         isResolved = false
         lock.unlock()
 
-        if let hit = loader.memoryCacheHit(for: current) {
+        if let hit = cached(current, in: loader) {
             lock.withLock { isResolved = true }
             setState(.success(hit))
             return
@@ -132,6 +138,29 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
     }
 
     // MARK: Internals
+
+    /// The synchronous lookup, with the size layout gave, if it did already.
+    private func cached(_ request: ImageRequest, in loader: any ImageLoader) -> SuccessResult? {
+        guard let size = (request.sizeResolver as? ConstraintsSizeResolver)?.currentSize else {
+            return loader.memoryCacheHit(for: request)
+        }
+        return loader.memoryCacheHit(for: request, size: size)
+    }
+
+    /// Layout found out the size of the picture, while its load waits for that.
+    private func sizeKnown(_ size: ImageSize) {
+        guard Thread.isMainThread else { return }       // the load itself goes on with the size
+        let waiting: (loader: any ImageLoader, request: ImageRequest)? = lock.withLock {
+            guard !isResolved, let imageLoader, let request else { return nil }
+            return (imageLoader, request)
+        }
+        guard let waiting, let hit = waiting.loader.memoryCacheHit(for: waiting.request, size: size) else { return }
+        lock.withLock {
+            cancelLocked()
+            isResolved = true
+        }
+        setState(.success(hit))
+    }
 
     /// Must be called with `lock` held.
     private func cancelLocked() {
@@ -178,18 +207,23 @@ public final class AsyncImageController: RememberObserver, @unchecked Sendable {
             }
         }
 
+        await publish(result, generation: gen)
+    }
+
+    /// Asks whether the result is still wanted, and shows it, in one step on the main thread, where requests change.
+    @MainActor
+    private func publish(_ result: AsyncImageLoadState, generation gen: Int) {
         let stale = lock.withLock {
             if generation != gen { return true }
             task = nil
+            isResolved = true
             return false
         }
-        if !stale {
-            lock.withLock { isResolved = true }
-            setState(result)
-        }
+        if !stale { setState(result) }
     }
 
     private func setState(_ newValue: AsyncImageLoadState) {
+        revision &+= 1
         state.value = newValue
         guard let onState else { return }
         if Thread.isMainThread {
@@ -212,10 +246,11 @@ public func rememberAsyncImageController(
 ) -> AsyncImageController {
     let controller = remember(file: file, line: line, column: column) { AsyncImageController() }
     let previewHandler = LocalAsyncImagePreviewHandler.current
+    let loader = imageLoader ?? LocalImageLoader.current
     controller.onState = onState
     controller.update(
         request: request,
-        imageLoader: imageLoader,
+        imageLoader: loader,
         equalityDelegate: equalityDelegate,
         previewHandler: previewHandler
     )

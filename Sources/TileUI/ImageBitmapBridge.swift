@@ -70,9 +70,25 @@ public extension TileImage {
     /// background thread so the Metal texture upload and mipmap generation are
     /// complete before the bitmap is drawn (avoids a first-frame stall).
     func prepareSwiftMultiplatformBitmap() async -> ImageBitmap? {
-        let bitmap = await Task.detached(priority: .userInitiated) {
-            self.toSwiftMultiplatformBitmap()
-        }.value
+        await prepared { self.toSwiftMultiplatformBitmap() }
+    }
+}
+
+extension TileImage {
+    /// `toSwiftMultiplatformBitmap()`, made once for as long as this picture lives. Not for each frame of an animation:
+    /// of those only the visible one is kept.
+    func keptSwiftMultiplatformBitmap() -> ImageBitmap? {
+        guard let bitmap = (self as? AnimatedTileImage)?.frames.first?.image ?? (self as? BitmapImage) else { return toSwiftMultiplatformBitmap() }
+        return bitmap.drawable { bitmap.toSwiftMultiplatformBitmap() }
+    }
+
+    func prepareKeptSwiftMultiplatformBitmap() async -> ImageBitmap? {
+        await prepared { self.keptSwiftMultiplatformBitmap() }
+    }
+
+    /// Makes the bitmap away from the main thread and, on Apple, uploads it.
+    private func prepared(_ make: @escaping @Sendable () -> ImageBitmap?) async -> ImageBitmap? {
+        let bitmap = await Task.detached(priority: .userInitiated) { make() }.value
         #if canImport(UIKit)
         await bitmap?.prepareToDraw()
         #endif

@@ -92,7 +92,7 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
         return DecodeResult(image: bitmap, isSampled: isSampled)
     }
 
-    /// Returns the pixel dimensions of the frame at `index` via ImageIO
+    /// Returns the pixel dimensions, as shown, of the frame at `index` via ImageIO
     /// properties, since ImageIO does not expose direct width/height getters.
     private static func pixelDimensions(_ source: CGImageSource, index: Int) -> (width: Int, height: Int) {
         guard
@@ -102,7 +102,9 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
         else {
             return (0, 0)
         }
-        return (width, height)
+        // Orientations 5 to 8 lie on their side: the picture is shown, and made, with its sides exchanged.
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return orientation >= 5 ? (height, width) : (width, height)
     }
 
     /// Builds a fully decoded, EXIF-oriented thumbnail at (at most) the
@@ -147,9 +149,11 @@ public final class ImageIODecoder: ImageDecoder, Sendable {
             let width = Int((Double(height) * Double(sourceWidth) / Double(sourceHeight)).rounded())
             return max(width, height)
         case (let width?, let height?):
-            // The thumbnail API constrains a single max dimension; covering the
-            // larger requested axis keeps the other axis within the box.
-            return max(width, height)
+            // The thumbnail API takes the longer side of the result: what that is follows from fitting or filling the box.
+            guard sourceWidth > 0, sourceHeight > 0 else { return max(width, height) }
+            let w = Double(width) / Double(sourceWidth), h = Double(height) / Double(sourceHeight)
+            let factor = min(options.scale == .fill ? max(w, h) : min(w, h), 1)
+            return max(1, Int((Double(max(sourceWidth, sourceHeight)) * factor).rounded(.up)))
         }
     }
 

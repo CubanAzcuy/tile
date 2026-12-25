@@ -251,9 +251,10 @@ public final class HTTPFetcherFactory: FetcherFactory, @unchecked Sendable {
         imageLoader: any ImageLoader
     ) -> (any Fetcher)? {
         guard case .url(let url) = data, url.scheme == "http" || url.scheme == "https" else { return nil }
-        let keyer = DefaultKeyer()
-        let diskCacheKey = keyer.key(for: data, options: options)
-        let request = ImageRequest(url: url)
+        let request = options.request ?? ImageRequest(url: url)
+        let diskCacheKey = request.diskCacheKey
+            ?? imageLoader.components.keyers.lazy.compactMap { $0.key(for: data, options: options) }.first
+            ?? DefaultKeyer().key(for: data, options: options)
         return HTTPFetcher(
             request: request,
             url: url,
