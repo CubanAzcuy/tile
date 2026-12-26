@@ -462,7 +462,9 @@ final class AsyncImagePainterTests: XCTestCase {
     func testASuccessShowsThePicture() async {
         let painter = AsyncImagePainter(placeholder: ColorPainter(Color(0xFF0000FF)))
         await shown(painter, result: .success(makeSuccess(tag: 9, dataSource: .network, request: ImageRequest(urlString: "p"))))
-        XCTAssertTrue(painter.currentPainter.value is BitmapPainter)
+        // From the network it fades in first; the picture alone is what stays.
+        for _ in 0..<200 where !(painter.currentPainter.value is BitmapPainter) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(painter.currentPainter.value is BitmapPainter, "\(String(describing: painter.currentPainter.value))")
     }
 }
 #endif
