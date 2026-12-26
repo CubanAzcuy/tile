@@ -91,7 +91,7 @@ extension TileImage {
     private func prepared(_ make: @escaping @Sendable () -> ImageBitmap?) async -> ImageBitmap? {
         let bitmap = await Task.detached(priority: .userInitiated) { make() }.value
         #if canImport(UIKit)
-        await bitmap?.prepareToDraw()
+        if !Task.isCancelled { await bitmap?.prepareToDraw() }          // a cell flung past takes no room in the textures
         #endif
         return bitmap
     }

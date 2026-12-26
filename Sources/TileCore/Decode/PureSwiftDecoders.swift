@@ -608,6 +608,7 @@ struct NetpbmScanner {
 
 // MARK: - PNG
 
+/// Only 8 bits a channel, not interlaced: other depths and Adam7 files fail here. (Apple and Android use the system's decoder.)
 public final class PNGDecoderFactory: ImageDecoderFactory, Sendable {
     public init() {}
 
@@ -947,7 +948,7 @@ public final class GIFDecoder: ImageDecoder, Sendable {
 
         var canvas = [UInt8](repeating: 0, count: canvasWidth * canvasHeight * 4)
         var frames: [AnimatedFrame] = []
-        var loopCount = 0
+        var loopCount = 1          // once, unless the NETSCAPE extension says otherwise
         var pendingDisposal = 0
         var pendingDelay = 0.0
         var pendingTransparentIndex = -1
@@ -977,6 +978,7 @@ public final class GIFDecoder: ImageDecoder, Sendable {
             }
         }
 
+        do {
         while !finished {
             let block = try readByte()
             switch block {
@@ -1134,6 +1136,11 @@ public final class GIFDecoder: ImageDecoder, Sendable {
                 throw TileError.decodeFailed("GIF: unknown block 0x\(String(block, radix: 16))")
             }
         }
+        } catch let cancelled as CancellationError {
+            throw cancelled
+        } catch {
+            if frames.isEmpty { throw error }          // cut off: the frames before are good
+        }
 
         guard !frames.isEmpty else {
             throw TileError.decodeFailed("GIF: no frames decoded")
@@ -1240,9 +1247,8 @@ public final class GIFDecoder: ImageDecoder, Sendable {
             previous = code
         }
 
-        guard output.count == expected else {
-            throw TileError.decodeFailed("GIF: LZW output \(output.count) does not match frame size \(expected)")
-        }
-        return output
+        // Many old GIFs are a few pixels short or long; browsers and Android show what is there.
+        if output.count < expected { output += [UInt8](repeating: 0, count: expected - output.count) }
+        return output.count == expected ? output : Array(output.prefix(expected))
     }
 }

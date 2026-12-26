@@ -35,11 +35,14 @@ private final class StubImageLoader: ImageLoader, @unchecked Sendable {
 
     var hit: SuccessResult?
     var result: ImageResult
+    var answer: (@Sendable (ImageRequest) -> ImageResult)?
     var gate: Gate?
     var onStart: (@Sendable () -> Void)?
 
     private let lock = PlatformLock()
     private nonisolated(unsafe) var startCount = 0
+    private nonisolated(unsafe) var cancelCount = 0
+    var cancelledCount: Int { lock.withLock { cancelCount } }
 
     init(result: ImageResult) {
         self.result = result
@@ -62,10 +65,11 @@ private final class StubImageLoader: ImageLoader, @unchecked Sendable {
             do {
                 try await gate.wait()
             } catch {
+                lock.withLock { cancelCount += 1 }
                 return .failure(ErrorResult(image: nil, request: request, error: TileError.cancelled))
             }
         }
-        return result
+        return answer?(request) ?? result
     }
 
     func memoryCacheHit(for request: ImageRequest) -> SuccessResult? {
@@ -258,6 +262,7 @@ final class AsyncImageControllerTests: XCTestCase {
         await waitUntil(loader.startedCount == 1)
 
         controller.onForgotten()
+        await waitUntil(loader.cancelledCount == 1)        // before the gate opens: the load was cancelled, not only ignored
         gate.release()
         try? await Task.sleep(nanoseconds: 100_000_000)
         if case .loading = controller.state.value {} else {
@@ -283,6 +288,7 @@ final class AsyncImageControllerTests: XCTestCase {
             imageLoader: loader,
             equalityDelegate: LenientURLDelegate()
         )
+        try? await Task.sleep(nanoseconds: 100_000_000)          // a wrong restart has the time to start
         XCTAssertEqual(loader.startedCount, 1, "equivalent request must not restart")
 
         // A different request cancels the previous load and starts a new one.
@@ -303,6 +309,22 @@ final class AsyncImageControllerTests: XCTestCase {
         } else {
             XCTFail("expected second request's success, got \(controller.state.value)")
         }
+    }
+
+    /// Each result must be its own request's: an old one must not be shown over a newer one.
+    func testQuickChangesEndOnTheLastRequest() async {
+        let loader = StubImageLoader(result: .success(makeSuccess(tag: 0, request: ImageRequest(urlString: "0"))))
+        loader.answer = { .success(makeSuccess(tag: 1, request: $0)) }
+        let controller = AsyncImageController()
+        controller.update(request: ImageRequest(urlString: "0"), imageLoader: loader)
+        controller.onRemembered()
+        for i in 1...200 {
+            controller.update(request: ImageRequest(urlString: "\(i)"), imageLoader: loader)
+            if i % 7 == 0 { await Task.yield() }
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard case .success(let shown) = controller.state.value else { return XCTFail("got \(controller.state.value)") }
+        XCTAssertEqual(shown.request.data, ImageRequest(urlString: "200").data)
     }
 
     func testRestartReloadsCurrentRequest() async {
@@ -402,3 +424,45 @@ final class CompositionIntegrationTests: XCTestCase {
         XCTAssertTrue(read.loader === providedLoader)
     }
 }
+
+// MARK: - AsyncImagePainter
+
+// The painter exists on iOS, tvOS, Catalyst, Android and Linux only: these cases don't run with `swift test` on a Mac.
+#if canImport(UIKit) || os(Android) || os(Linux)
+import SwiftMultiplatform
+
+@MainActor
+final class AsyncImagePainterTests: XCTestCase {
+    private func shown(_ painter: AsyncImagePainter, result: ImageResult) async {
+        let loader = StubImageLoader(result: result)
+        painter.bind(request: ImageRequest(urlString: "p"), imageLoader: loader)
+        painter.onRemembered()
+        for _ in 0..<500 {
+            if case .success = painter.state.value { break }
+            if case .error = painter.state.value { break }
+            try? await Task.sleep(nanoseconds: 2_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)          // the conversion
+    }
+
+    func testAFailureShowsTheErrorPainter() async {
+        let bad = ColorPainter(Color(0xFFFF0000))
+        let painter = AsyncImagePainter(error: bad)
+        await shown(painter, result: .failure(ErrorResult(image: nil, request: ImageRequest(urlString: "p"), error: TileError.cancelled)))
+        XCTAssertTrue(painter.currentPainter.value === bad)
+    }
+
+    func testAFailureWithoutAnErrorPainterShowsTheFallback() async {
+        let fallback = ColorPainter(Color(0xFF00FF00))
+        let painter = AsyncImagePainter(fallback: fallback)
+        await shown(painter, result: .failure(ErrorResult(image: nil, request: ImageRequest(urlString: "p"), error: TileError.cancelled)))
+        XCTAssertTrue(painter.currentPainter.value === fallback)
+    }
+
+    func testASuccessShowsThePicture() async {
+        let painter = AsyncImagePainter(placeholder: ColorPainter(Color(0xFF0000FF)))
+        await shown(painter, result: .success(makeSuccess(tag: 9, dataSource: .network, request: ImageRequest(urlString: "p"))))
+        XCTAssertTrue(painter.currentPainter.value is BitmapPainter)
+    }
+}
+#endif

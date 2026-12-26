@@ -32,12 +32,14 @@ private final class FetchCounter: @unchecked Sendable {
 
     /// Resumes once the first fetch has begun.
     func waitUntilStarted() async {
-        let started = lock.withLock { fetches > 0 }
-        guard !started else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lock.withLock {
+            // Looked at and waited for under one lock, or a start in between would be missed.
+            let started = lock.withLock { () -> Bool in
+                if fetches > 0 { return true }
                 startedContinuations.append(continuation)
+                return false
             }
+            if started { continuation.resume() }
         }
     }
 }
@@ -391,5 +393,33 @@ final class PipelineTests: XCTestCase {
             .fileNotFound("/nonexistent/tile-missing.bmp")
         )
         loader.shutdown()
+    }
+}
+
+/// What layout gives: not a `FixedSizeResolver`, so the plain lookup can't know the size.
+private struct LaidOutSize: SizeResolver { func size() async -> ImageSize { .fixed(16, 16) } }
+
+final class SynchronousLookupTests: XCTestCase {
+    func testADownSampledPictureIsFoundWithTheSizeLayoutGave() async {
+        var ppm = Data("P6\n64 64\n255\n".utf8)
+        ppm.append(Data(repeating: 90, count: 64 * 64 * 3))
+        let loader = ImageLoaderBuilder().diskCache(nil).build()
+        let request = ImageRequest(urlString: "data:image/x-portable-pixmap;base64,\(ppm.base64EncodedString())").size(LaidOutSize())
+        guard case .success(let loaded) = await loader.execute(request) else { return XCTFail("not loaded") }
+        XCTAssertEqual(loaded.image.width, 16)
+        XCTAssertNotNil(loader.memoryCacheHit(for: request, size: .fixed(16, 16)))
+        // Without it the thumbnail may be too small for the original size, and is left to the asynchronous path.
+        XCTAssertNil(loader.memoryCacheHit(for: request))
+    }
+
+    func testATransformedPictureIsNotHandedToAPlainRequest() async throws {
+        var ppm = Data("P6\n4 2\n255\n".utf8)
+        ppm.append(Data(repeating: 90, count: 4 * 2 * 3))
+        let loader = ImageLoaderBuilder().build()
+        let plain = ImageRequest(urlString: "data:image/x-portable-pixmap;base64,\(ppm.base64EncodedString())")
+        for (request, width) in [(plain.transformations([CircleCropTransformation()]), 2), (plain, 4), (plain, 4)] {
+            guard case .success(let result) = await loader.execute(request) else { return XCTFail("\(width)") }
+            XCTAssertEqual((result.image as? BitmapImage)?.width, width)
+        }
     }
 }

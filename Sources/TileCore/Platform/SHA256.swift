@@ -26,11 +26,12 @@ public enum TileSHA256 {
             0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
         ]
 
-        let message = [UInt8](data)
-        let bitLength = UInt64(message.count) * 8
+        let bitLength = UInt64(data.count) * 8
 
         // Padding: 0x80, then zeros, then the 64-bit big-endian bit length.
-        var padded = message
+        var padded = [UInt8]()
+        padded.reserveCapacity(data.count + 72)
+        padded.append(contentsOf: data)
         padded.append(0x80)
         while padded.count % 64 != 56 {
             padded.append(0)
@@ -95,7 +96,10 @@ public enum TileSHA256 {
     /// Lowercase hexadecimal digest of `data`.
     public static func hex(_ data: Data) -> String {
         let digits = Array("0123456789abcdef".utf8)
-        return String(decoding: digest(data).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
+        var out = [UInt8]()
+        out.reserveCapacity(64)
+        for byte in digest(data) { out.append(digits[Int(byte >> 4)]); out.append(digits[Int(byte & 15)]) }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// Lowercase hexadecimal digest of the UTF-8 encoding of `string`.

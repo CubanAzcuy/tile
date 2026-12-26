@@ -6,8 +6,8 @@ import Foundation
 
 // MARK: - Coalescing (Nuke-style in-flight task sharing)
 
-/// Mutable box holding the highest active subscriber priority of a shared
-/// pipeline task.
+/// Mutable box holding the highest subscriber priority of a shared pipeline task. Recorded only: fetches and decodes are
+/// served in the order they arrive.
 final class RequestPriorityBox: @unchecked Sendable {
     private let lock = PlatformLock()
     private var value: RequestPriority
@@ -504,6 +504,7 @@ public final class ImageLoaderBuilder {
 
     private var usesDefaultComponents = true
     private var platformDecoders: [any ImageDecoderFactory] = []
+    private var platformFetchers: [any FetcherFactory] = []
 
     public init() {
         self.memoryCache = RealMemoryCache()
@@ -526,6 +527,13 @@ public final class ImageLoaderBuilder {
     @discardableResult
     public func addDecoder(_ factory: any ImageDecoderFactory) -> ImageLoaderBuilder {
         platformDecoders.append(factory)
+        return self
+    }
+
+    /// Adds a fetcher that is asked before the built-in ones. Has no effect together with `components(_:)`.
+    @discardableResult
+    public func addFetcher(_ factory: any FetcherFactory) -> ImageLoaderBuilder {
+        platformFetchers.append(factory)
         return self
     }
 
@@ -574,6 +582,8 @@ public final class ImageLoaderBuilder {
         if usesDefaultComponents {
             // After what the caller added to `components`, so that theirs are asked first.
             var builder = components
+            for factory in platformFetchers { builder = builder.add(fetcherFactory: factory) }
+            builder = builder
                 .add(mapper: StringToURLMapper())
                 .add(keyer: DefaultKeyer())
                 .add(fetcherFactory: DataURIFetcherFactory())

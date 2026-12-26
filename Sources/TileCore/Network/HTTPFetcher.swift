@@ -87,6 +87,19 @@ public struct HTTPFetcher: Fetcher {
         return try await performNetworkFetch(mimeType: mimeType, conditionalHeaders: [:])
     }
 
+    /// An error that another try can't change.
+    private func isPermanent(_ error: any Error) -> Bool {
+        #if !TILE_NO_FOUNDATION || !(os(Android) || os(Linux))
+        switch (error as? URLError)?.code {
+        case .badURL, .unsupportedURL, .userAuthenticationRequired, .appTransportSecurityRequiresSecureConnection, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid: return true
+        default: return false
+        }
+        #else
+        return false
+        #endif
+    }
+
     private func performNetworkFetch(
         mimeType: String?,
         conditionalHeaders: [String: String],
@@ -125,7 +138,8 @@ public struct HTTPFetcher: Fetcher {
             } catch is CancellationError {
                 throw TileError.cancelled
             } catch {
-                if attempt >= retryPolicy.maxAttempts {
+                if Task.isCancelled { throw TileError.cancelled }          // URLSession reports it as an error of its own
+                if attempt >= retryPolicy.maxAttempts || isPermanent(error) {
                     throw TileError.networkError(statusCode: nil, message: String(describing: error))
                 }
                 try await retryDelay(attempt)

@@ -28,7 +28,9 @@ public struct DefaultModelEqualityDelegate: AsyncImageModelEqualityDelegate, Sen
         case (.some, .none), (.none, .some):
             return false
         case (.none, .none):
-            break
+            // A caller's own resolver: of another type, or a value that says it differs.
+            if type(of: lhs.sizeResolver) != type(of: rhs.sizeResolver) { return false }
+            if let l = lhs.sizeResolver as? any Hashable, let r = rhs.sizeResolver as? any Hashable, AnyHashable(l) != AnyHashable(r) { return false }
         }
 
         return lhs.scale == rhs.scale
@@ -40,5 +42,6 @@ public struct DefaultModelEqualityDelegate: AsyncImageModelEqualityDelegate, Sen
             && lhs.diskCacheKey == rhs.diskCacheKey
             && lhs.transformations.map(\.cacheKey) == rhs.transformations.map(\.cacheKey)
             && lhs.headers == rhs.headers
+            && lhs.allowHardware == rhs.allowHardware
     }
 }

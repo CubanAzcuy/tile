@@ -86,10 +86,13 @@ final class TransformationTests: XCTestCase {
     }
 
     func testCircleCropOfNonSquareCropsToSquare() async throws {
-        let image = makeBitmap(width: 4, height: 2) { _, _ in (0, 255, 0, 255) }
+        // The middle half green, the sides red: what is left is the middle.
+        let image = makeBitmap(width: 16, height: 8) { x, _ in (4..<12).contains(x) ? (0, 255, 0, 255) : (255, 0, 0, 255) }
         let cropped = try await CircleCropTransformation().transform(image, size: .original)
-        XCTAssertEqual(cropped.width, 2)
-        XCTAssertEqual(cropped.height, 2)
+        XCTAssertEqual(cropped.width, 8)
+        XCTAssertEqual(cropped.height, 8)
+        assertPixel(cropped, x: 1, y: 4, equals: (0, 255, 0, 255))
+        assertPixel(cropped, x: 6, y: 4, equals: (0, 255, 0, 255))
     }
 
     // MARK: RoundedCornersTransformation

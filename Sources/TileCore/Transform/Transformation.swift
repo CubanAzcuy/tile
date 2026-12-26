@@ -4,13 +4,10 @@ import SwiftMultiplatformFoundation
 import Foundation
 #endif
 
-/// A decoding/transformation step applied after the image is loaded.
-///
-/// Concrete transforms (resize, blur, ...) land in t03; this file only
-/// declares the protocol so the model layer can reference it.
+/// A transformation step applied after the image is decoded. The built-in ones are in `Transformations.swift`.
 public protocol Transformation: Sendable {
-    /// Stable identity of the transformation, folded into memory/disk cache
-    /// keys. Must uniquely identify all parameters affecting the output.
+    /// Stable identity of the transformation, folded into the memory cache and coalescing keys (the disk cache holds the
+    /// source bytes). Must uniquely identify all parameters affecting the output.
     var cacheKey: String { get }
 
     /// Applies the transformation to `image`.

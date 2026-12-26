@@ -152,6 +152,24 @@ final class PlatformPrimitivesTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(acquiredAt), 0.1)
     }
 
+    /// A cancel that meets the signal keeps no permit, whichever is first.
+    func testCancelRacingSignalLosesNoPermit() async throws {
+        let semaphore = AsyncSemaphore(permits: 1)
+        for _ in 0..<2_000 {
+            try await semaphore.wait()
+            let waiter = Task { try await semaphore.wait(); semaphore.signal() }
+            await Task.yield()
+            async let release: Void = semaphore.signal()
+            waiter.cancel()
+            await release
+            _ = await waiter.result
+        }
+        let free = expectation(description: "the permit is still there")
+        let last = Task { try await semaphore.wait(); free.fulfill() }
+        await fulfillment(of: [free], timeout: 5)
+        last.cancel()
+    }
+
     func testSemaphoreAllWaitersFinish() async {
         let semaphore = AsyncSemaphore(permits: 3)
         let counter = Counter()

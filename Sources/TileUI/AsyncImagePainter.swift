@@ -26,6 +26,8 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
     private var crossfadeTask: Task<Void, Never>?
     private var conversion: Task<Void, Never>?
     private var animation: AnimatedImagePainter?
+    private var drawAlpha: CGFloat = 1
+    private var drawFilter: ColorFilter?
     /// The controller's revision that is on screen. Used on the main thread.
     private var shownRevision = -1
 
@@ -187,10 +189,14 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
         currentPainter.value?.intrinsicSize ?? Painter.unspecifiedSize
     }
 
+    // Handed to the picture's painter, which can apply both without a layer.
+    public override func applyAlpha(_ alpha: CGFloat) -> Bool { drawAlpha = alpha; return true }
+    public override func applyColorFilter(_ colorFilter: ColorFilter?) -> Bool { drawFilter = colorFilter; return true }
+
     public override func onDraw(_ scope: DrawScope) {
         // Draw-phase read: mutating `currentPainter` invalidates only the draw.
         if let painter = currentPainter.value {
-            painter.draw(scope, size: scope.size)
+            painter.draw(scope, size: scope.size, alpha: drawAlpha, colorFilter: drawFilter)
         }
     }
 

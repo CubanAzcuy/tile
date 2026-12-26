@@ -27,43 +27,54 @@ import Glibc
 /// by `os_unfair_lock`. Prefer `withLock(_:)` over manual `lock()`/`unlock()`.
 public final class PlatformLock: @unchecked Sendable {
     #if canImport(Darwin)
-    private var unfairLock = os_unfair_lock_s()
+    private let unfairLock = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1)
     #elseif os(Windows)
-    private var srwLock = SRWLOCK()
+    private let srwLock = UnsafeMutablePointer<SRWLOCK>.allocate(capacity: 1)
     #else
-    private var mutex = pthread_mutex_t()
+    private let mutex = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
     #endif
 
+    // Allocated: `&storedProperty` promises no stable address, and two threads' inout access to it is not allowed.
     public init() {
-        #if !canImport(Darwin) && !os(Windows)
-        let result = pthread_mutex_init(&mutex, nil)
+        #if canImport(Darwin)
+        unfairLock.initialize(to: os_unfair_lock_s())
+        #elseif os(Windows)
+        srwLock.initialize(to: SRWLOCK())
+        #else
+        mutex.initialize(to: pthread_mutex_t())
+        let result = pthread_mutex_init(mutex, nil)
         precondition(result == 0, "pthread_mutex_init failed")
         #endif
     }
 
-    #if !canImport(Darwin) && !os(Windows)
     deinit {
-        pthread_mutex_destroy(&mutex)
+        #if canImport(Darwin)
+        unfairLock.deallocate()
+        #elseif os(Windows)
+        srwLock.deallocate()
+        #else
+        pthread_mutex_destroy(mutex)
+        mutex.deallocate()
+        #endif
     }
-    #endif
 
     public func lock() {
         #if canImport(Darwin)
-        os_unfair_lock_lock(&unfairLock)
+        os_unfair_lock_lock(unfairLock)
         #elseif os(Windows)
-        AcquireSRWLockExclusive(&srwLock)
+        AcquireSRWLockExclusive(srwLock)
         #else
-        pthread_mutex_lock(&mutex)
+        pthread_mutex_lock(mutex)
         #endif
     }
 
     public func unlock() {
         #if canImport(Darwin)
-        os_unfair_lock_unlock(&unfairLock)
+        os_unfair_lock_unlock(unfairLock)
         #elseif os(Windows)
-        ReleaseSRWLockExclusive(&srwLock)
+        ReleaseSRWLockExclusive(srwLock)
         #else
-        pthread_mutex_unlock(&mutex)
+        pthread_mutex_unlock(mutex)
         #endif
     }
 

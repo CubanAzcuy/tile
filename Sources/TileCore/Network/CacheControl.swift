@@ -74,22 +74,22 @@ public struct CacheControl: Sendable, Equatable {
 /// Strict-ish RFC 9110 HTTP-date parsing (`IMF-fixdate` plus the two
 /// obsolete formats) without `DateFormatter` locale pitfalls.
 enum HTTPDateParser {
+    /// Made once: a formatter is costly, and parsing with one is safe from any thread.
+    private nonisolated(unsafe) static let formatters: [DateFormatter] = [
+        "EEE, dd MMM yyyy HH:mm:ss zzz", // IMF-fixdate
+        "EEEE, dd-MMM-yy HH:mm:ss zzz", // obsolete RFC 850
+        "EEE MMM d HH:mm:ss yyyy",      // asctime
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     static func parse(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        let formats = [
-            "EEE, dd MMM yyyy HH:mm:ss zzz", // IMF-fixdate
-            "EEEE, dd-MMM-yy HH:mm:ss zzz", // obsolete RFC 850
-            "EEE MMM d HH:mm:ss yyyy",      // asctime
-        ]
-        for format in formats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(identifier: "GMT")
-            formatter.dateFormat = format
-            if let date = formatter.date(from: value) {
-                return date
-            }
-        }
+        for formatter in formatters { if let date = formatter.date(from: value) { return date } }
         return nil
     }
 

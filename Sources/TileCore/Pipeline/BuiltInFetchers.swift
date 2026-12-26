@@ -166,6 +166,19 @@ public struct DataURIFetcherFactory: FetcherFactory {
         return fetcher
     }
 
+    private static func percentDecoded(_ text: Substring) -> Data? {
+        let bytes = Array(text.utf8)
+        var out: [UInt8] = [], i = 0
+        out.reserveCapacity(bytes.count)
+        while i < bytes.count {
+            if bytes[i] == UInt8(ascii: "%") {
+                guard i + 2 < bytes.count, let v = UInt8(String(decoding: bytes[(i + 1)...(i + 2)], as: UTF8.self), radix: 16) else { return nil }
+                out.append(v); i += 3
+            } else { out.append(bytes[i]); i += 1 }
+        }
+        return Data(out)
+    }
+
     /// Parses a `data:` URI, returning a fetcher on success.
     static func parse(_ uri: String) -> DataURIFetcher? {
         guard uri.lowercased().hasPrefix("data:") else { return nil }
@@ -189,7 +202,7 @@ public struct DataURIFetcherFactory: FetcherFactory {
             let sanitized = payload.filter { !$0.isWhitespace }
             data = Data(base64Encoded: String(sanitized))
         } else {
-            data = String(payload).removingPercentEncoding.map { Data($0.utf8) }
+            data = percentDecoded(payload)          // bytes: a picture's are no UTF-8 text
         }
         guard let data else { return nil }
         return DataURIFetcher(payload: data, mimeType: mediaType)

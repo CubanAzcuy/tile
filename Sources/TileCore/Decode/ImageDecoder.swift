@@ -153,8 +153,35 @@ public enum BitmapResampler {
         guard outWidth != image.width || outHeight != image.height else { return (image, false) }
         // A small picture stays small unless its exact size is asked for: the screen scales it as it draws (Coil, inexact).
         guard precision == .exact || (outWidth <= image.width && outHeight <= image.height) else { return (image, false) }
-        let resized = bilinear(image, outWidth: outWidth, outHeight: outHeight)
+        // Bilinear reads four pixels: from half as large or less it would skip most, so the picture is halved first.
+        var source = image
+        while source.width >= outWidth * 2 && source.height >= outHeight * 2 && outWidth > 0 && outHeight > 0 { source = halved(source) }
+        let resized = source.width == outWidth && source.height == outHeight ? source : bilinear(source, outWidth: outWidth, outHeight: outHeight)
         return (resized, outWidth < image.width || outHeight < image.height)
+    }
+
+    /// Each pixel the mean of two by two.
+    private static func halved(_ image: BitmapImage) -> BitmapImage {
+        let width = image.width / 2, height = image.height / 2, bytesPerRow = image.bytesPerRow
+        var output = Data(count: width * height * 4)
+        output.withUnsafeMutableBytes { (destination: UnsafeMutableRawBufferPointer) in
+            image.pixels.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+                for y in 0..<height {
+                    let row = y * 2 * bytesPerRow
+                    for x in 0..<width {
+                        // A pixel at a time: the channels are added two to a word, which has room for four of them.
+                        let at = row + x * 8
+                        let a = source.loadUnaligned(fromByteOffset: at, as: UInt32.self), b = source.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self)
+                        let c = source.loadUnaligned(fromByteOffset: at + bytesPerRow, as: UInt32.self), d = source.loadUnaligned(fromByteOffset: at + bytesPerRow + 4, as: UInt32.self)
+                        let low = (a & 0x00FF00FF) &+ (b & 0x00FF00FF) &+ (c & 0x00FF00FF) &+ (d & 0x00FF00FF) &+ 0x00020002
+                        let high = ((a >> 8) & 0x00FF00FF) &+ ((b >> 8) & 0x00FF00FF) &+ ((c >> 8) & 0x00FF00FF) &+ ((d >> 8) & 0x00FF00FF) &+ 0x00020002
+                        destination.storeBytes(of: ((low >> 2) & 0x00FF00FF) | (((high >> 2) & 0x00FF00FF) << 8), toByteOffset: (y * width + x) * 4, as: UInt32.self)
+                    }
+                }
+            }
+        }
+        return BitmapImage(width: width, height: height, bytesPerRow: width * 4, format: image.format, colorSpace: image.colorSpace,
+                           density: image.density, hasAlpha: image.hasAlpha, pixels: output)
     }
 
     private static func bilinear(_ image: BitmapImage, outWidth: Int, outHeight: Int) -> BitmapImage {

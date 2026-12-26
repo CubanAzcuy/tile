@@ -87,11 +87,18 @@ package struct FileManager: Sendable {
         defer { closedir(directory) }
         var found: [URL] = []
         while let entry = readdir(directory) {
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            // Through a pointer: a record is only as long as its name, shorter than the field's whole array.
+            let name = String(cString: (UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \dirent.d_name)!).assumingMemoryBound(to: CChar.self))
             if name == "." || name == ".." { continue }
             found.append(url.appendingPathComponent(name, isDirectory: Int32(entry.pointee.d_type) == Int32(DT_DIR)))
         }
         return found
+    }
+
+    /// Only the modification date, and only to now.
+    package func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
+        guard attributes[.modificationDate] != nil else { return }
+        if utimes(path, nil) != 0 { throw FileError(path: path, code: errno) }
     }
 
     package func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {

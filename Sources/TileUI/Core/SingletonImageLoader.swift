@@ -58,11 +58,14 @@ public enum SingletonImageLoader {
 
 public extension ImageLoaderBuilder {
     /// What an app on this platform wants by default: a disk cache in the app's cache folder, unless it has one, and on
-    /// Android the system's decoders (JPEG, WebP, HEIF, AVIF).
+    /// Android the system's decoders (JPEG, WebP, HEIF, AVIF) and a fetcher for `content:`, resources and assets.
     @discardableResult
     func platformDefaults() -> ImageLoaderBuilder {
         #if os(Android) || os(Linux)
         addDecoder(AndroidImageDecoderFactory())
+        #if os(Android)
+        addFetcher(AndroidContentFetcherFactory())
+        #endif
         if diskCache == nil, let folder = androidCacheFolder() {
             diskCache(RealDiskCache(directory: folder.appendingPathComponent("tile_images")))
         }

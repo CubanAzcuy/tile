@@ -239,4 +239,14 @@ final class DiskCacheTests: XCTestCase {
         XCTAssertNil(try cache.openSnapshot(key: "a"))
         XCTAssertNil(try cache.openSnapshot(key: "b"))
     }
+
+    func testClearWithAnOpenEditorKeepsNothing() throws {
+        let cache = makeCache()
+        guard let editor = try cache.openEditor(key: "a") else { return XCTFail("editor must open") }
+        try editor.writeData(Data("data".utf8))
+        try cache.clear()
+        try? editor.commit()
+        XCTAssertNil(try cache.openSnapshot(key: "a"))
+        XCTAssertEqual(cache.size, 0)
+    }
 }

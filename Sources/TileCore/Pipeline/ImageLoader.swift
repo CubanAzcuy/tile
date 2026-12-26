@@ -26,8 +26,7 @@ public protocol ImageLoader: AnyObject, Sendable {
     /// The same for a size that is known only now, from layout: it also finds pictures made smaller while decoding.
     func memoryCacheHit(for request: ImageRequest, size: ImageSize) -> SuccessResult?
 
-    /// Cancels in-flight work and releases resources. The loader is unusable
-    /// afterwards.
+    /// Cancels in-flight work. Later requests still run.
     func shutdown()
 }
 

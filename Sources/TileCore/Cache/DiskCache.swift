@@ -61,6 +61,12 @@ public final class DiskCacheEditor: @unchecked Sendable {
     private var wroteMetadata = false
     private var dataBytes: Int64 = 0
     private var metadataBytes: Int64 = 0
+    private var finished = false
+
+    deinit {
+        // Let go without `commit` or `abort`, or after a commit that threw: the key would stay locked for the cache's life.
+        if !lock.withLock({ finished }) { abort() }
+    }
 
     init(
         directory: URL,
@@ -135,6 +141,7 @@ public final class DiskCacheEditor: @unchecked Sendable {
         }
 
         let (dBytes, mBytes) = lock.withLock { (dataBytes, data && !metadata ? 0 : metadataBytes) }
+        lock.withLock { finished = true }
         onFinish(dBytes, mBytes, true)
     }
 
@@ -150,6 +157,8 @@ public final class DiskCacheEditor: @unchecked Sendable {
         let fileManager = FileManager.default
         try? fileManager.removeItem(at: temporaryDataURL)
         try? fileManager.removeItem(at: temporaryMetadataURL)
+        // Once: a second `abort` must not unlock the editor that came after.
+        if lock.withLock({ () -> Bool in let was = finished; finished = true; return was }) { return }
         onFinish(0, 0, false)
     }
 
@@ -192,6 +201,10 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
         var lastAccess = Date()
         var refCount = 0
         var editorActive = false
+        /// Cleared while it was being read: it goes with its last reader.
+        var doomed = false
+        /// Cleared while it was being written: what the editor commits is dropped, as with Coil's `evictAll`.
+        var cleared = false
     }
 
     public let directory: URL
@@ -278,14 +291,22 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     public func clear() throws {
         let fileManager = FileManager.default
-        let toRemove: [URL] = lock.withLock {
-            scanned = true
-            entries.removeAll()
-            total = 0
-            return directoryContents(fileManager: fileManager)
-        }
-        for url in toRemove {
-            try? fileManager.removeItem(at: url)
+        // Under the lock, so that nothing is committed between the choice and the deletion.
+        lock.withLock {
+            scanLocked()
+            var busy: [String: Entry] = [:]
+            for (name, var entry) in entries where entry.refCount > 0 || entry.editorActive {
+                entry.doomed = entry.refCount > 0
+                entry.cleared = entry.editorActive
+                busy[name] = entry
+            }
+            entries = busy
+            total = busy.values.reduce(0) { $0 + $1.dataBytes + $1.metadataBytes }
+            for url in directoryContents(fileManager: fileManager)
+            where url.pathExtension != "download" && !url.pathExtension.hasPrefix("part-")        // other fetches are writing those
+                && busy[String(url.lastPathComponent.prefix { $0 != "." })] == nil {
+                try? fileManager.removeItem(at: url)
+            }
         }
     }
 
@@ -294,7 +315,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
     private func openSnapshot(hashName name: String) -> DiskCacheSnapshot? {
         let acquired: Bool = lock.withLock {
             scanLocked()
-            guard var entry = entries[name], !entry.editorActive else { return false }
+            guard var entry = entries[name], !entry.editorActive, !entry.doomed else { return false }
             entry.refCount += 1
             entry.lastAccess = Date()
             entries[name] = entry
@@ -311,6 +332,9 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
             return nil
         }
 
+        // Read now: after a restart the file's date is what eviction goes by.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dataURL.path)
+
         return DiskCacheSnapshot(dataURL: dataURL, metadataURL: metadataURL) { [weak self] in
             self?.endRead(name)
         }
@@ -321,16 +345,34 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
             if var entry = entries[name] {
                 entry.refCount -= 1
                 entries[name] = entry
+                if entry.doomed && entry.refCount == 0 && !entry.editorActive {
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(name).0"))
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(name).1"))
+                    entries[name] = nil
+                    total -= entry.dataBytes + entry.metadataBytes
+                }
             }
         }
     }
 
     // MARK: - Editor callbacks
 
+    /// The files and the place of an entry whose editor finished after `clear`. Called under the lock.
+    private func dropIfClearedLocked(_ name: String) -> Bool {
+        guard let entry = entries[name], entry.cleared else { return false }
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(name).0"))
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(name).1"))
+        entries[name] = nil
+        total -= entry.dataBytes + entry.metadataBytes
+        return true
+    }
+
     private func finishCommit(_ name: String, dataBytes: Int64, metadataBytes: Int64) {
         lock.withLock {
+            if dropIfClearedLocked(name) { return }
             var entry = entries[name] ?? Entry()
             entry.editorActive = false
+            entry.doomed = false
             total += dataBytes + metadataBytes - entry.dataBytes - entry.metadataBytes
             entry.dataBytes = dataBytes
             entry.metadataBytes = metadataBytes
@@ -342,6 +384,7 @@ public final class RealDiskCache: DiskCache, @unchecked Sendable {
 
     private func finishAbort(_ name: String) {
         lock.withLock {
+            if dropIfClearedLocked(name) { return }
             if var entry = entries[name] {
                 entry.editorActive = false
                 if entry.dataBytes == 0 && entry.metadataBytes == 0 {

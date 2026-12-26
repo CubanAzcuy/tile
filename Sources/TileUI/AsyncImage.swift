@@ -35,15 +35,20 @@ public func AsyncImage(
     line: UInt = #line,
     column: UInt = #column
 ) {
+    // Skipped while nothing it was given changes (Coil's `AsyncImage` is skippable): a parent recomposes on every step of a
+    // focus or scroll change. A callback can't be compared, so with one it runs every time.
+    Restartable(AsyncImageInputs(request: request), contentDescription as Any, imageLoader as Any, modifier, placeholder as Any,
+                error as Any, fallback as Any, onState as Any, alignment, contentScale, alpha, colorFilter as Any, filterQuality,
+                crossfadeMillis, file: file, line: line, column: column) {
     var m = modifier
     var effectiveRequest = request
+    if contentScale != .none, !request.scaleIsSet { effectiveRequest.scale = contentScale.requestScale }
     if contentScale != .none, let fixed = request.sizeResolver as? FixedSizeResolver,
        fixed == FixedSizeResolver(size: .original) {
         // No explicit size: decode at the laid-out size by feeding a remembered
         // `ConstraintsSizeResolver` from layout measurement.
         let resolver = remember(file: file, line: line, column: column) { ConstraintsSizeResolver() }
-        effectiveRequest = request.size(resolver)
-        effectiveRequest = effectiveRequest.scale(contentScale.requestScale)
+        effectiveRequest = effectiveRequest.size(resolver)
         let density = LocalDensity.current.density
         m = m.layout(file: file, line: line, column: column) { measurable, constraints in
             resolver.setConstraints(constraints, density: density)
@@ -76,6 +81,15 @@ public func AsyncImage(
         line: line,
         column: column
     )
+    }
+}
+
+/// A request as `AsyncImage` compares it: as its painter does when it asks whether to load again.
+private struct AsyncImageInputs: Equatable {
+    let request: ImageRequest
+    static func == (a: Self, b: Self) -> Bool {
+        DefaultModelEqualityDelegate().equals(a.request, b.request) && a.request.scaleIsSet == b.request.scaleIsSet
+    }
 }
 
 /// URL convenience overload.

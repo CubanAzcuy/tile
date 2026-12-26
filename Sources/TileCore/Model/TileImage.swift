@@ -230,10 +230,10 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
             }
             // CoreGraphics cannot represent straight-alpha 8-bit images;
             // premultiply a copy on demand.
-            effectivePixels = BitmapImage.premultipliedCopy(pixels, count: width * height)
+            effectivePixels = BitmapImage.premultipliedCopy(pixels, width: width, height: height, bytesPerRow: bytesPerRow)
         case .rgba16Float:
-            alphaInfo = hasAlpha ? .premultipliedLast : .noneSkipLast
-            extraInfo = CGBitmapInfo.floatComponents.rawValue
+            alphaInfo = hasAlpha ? .last : .noneSkipLast          // straight, and halves as the processor writes them
+            extraInfo = CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
         }
 
         guard let provider = CGDataProvider(data: effectivePixels as CFData) else { return nil }
@@ -252,17 +252,17 @@ public final class BitmapImage: TileImage, @unchecked Sendable {
         )
     }
 
-    private static func premultipliedCopy(_ pixels: Data, count: Int) -> Data {
+    private static func premultipliedCopy(_ pixels: Data, width: Int, height: Int, bytesPerRow: Int) -> Data {
         var result = pixels
         result.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
             let bytes = raw.bindMemory(to: UInt8.self)
-            for index in 0..<count {
-                let offset = index * 4
-                let alpha = Int(bytes[offset + 3])
-                guard alpha != 255 else { continue }
-                bytes[offset] = UInt8((Int(bytes[offset]) * alpha) >> 8)
-                bytes[offset + 1] = UInt8((Int(bytes[offset + 1]) * alpha) >> 8)
-                bytes[offset + 2] = UInt8((Int(bytes[offset + 2]) * alpha) >> 8)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let offset = y * bytesPerRow + x * 4
+                    let alpha = Int(bytes[offset + 3])
+                    guard alpha != 255 else { continue }
+                    for channel in 0..<3 { bytes[offset + channel] = UInt8((Int(bytes[offset + channel]) * alpha + 127) / 255) }
+                }
             }
         }
         return result
@@ -307,8 +307,7 @@ public final class AnimatedTileImage: TileImage, @unchecked Sendable {
         self.loopCount = loopCount
     }
 
-    /// Returns the index of the frame shown at `time` seconds into playback,
-    /// wrapping according to `loopCount` (infinite when `loopCount == 0`).
+    /// Returns the index of the frame shown at `time` seconds into playback. Always wraps: `loopCount` is not applied.
     public func frameIndex(at time: TimeInterval) -> Int {
         guard frames.count > 1 else { return 0 }
         let total = totalDuration

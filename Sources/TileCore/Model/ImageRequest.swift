@@ -23,7 +23,9 @@ public enum ImageData: Sendable, Hashable {
 public struct ImageRequest: Sendable {
     public let data: ImageData
     public var sizeResolver: any SizeResolver
-    public var scale: Scale
+    public var scale: Scale { didSet { scaleIsSet = true } }
+    /// Whether the caller chose `scale`: otherwise a composable takes it from its `ContentScale`.
+    public private(set) var scaleIsSet: Bool
     public var precision: Precision
     public var memoryCachePolicy: CachePolicy
     public var diskCachePolicy: CachePolicy
@@ -56,7 +58,7 @@ public struct ImageRequest: Sendable {
     public init(
         data: ImageData,
         sizeResolver: any SizeResolver = FixedSizeResolver(size: .original),
-        scale: Scale = .fit,
+        scale: Scale? = nil,
         precision: Precision = .automatic,
         memoryCachePolicy: CachePolicy = .enabled,
         diskCachePolicy: CachePolicy = .enabled,
@@ -71,7 +73,8 @@ public struct ImageRequest: Sendable {
     ) {
         self.data = data
         self.sizeResolver = sizeResolver
-        self.scale = scale
+        self.scale = scale ?? .fit
+        self.scaleIsSet = scale != nil
         self.precision = precision
         self.memoryCachePolicy = memoryCachePolicy
         self.diskCachePolicy = diskCachePolicy

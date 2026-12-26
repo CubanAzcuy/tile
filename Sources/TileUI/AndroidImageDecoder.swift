@@ -60,10 +60,47 @@ public final class AndroidImageDecoderFactory: ImageDecoderFactory, Sendable {
                 if data.starts(with: [0x50, 0x36]), let ppm = PPMDecoderFactory().create(source: source, options: options) { return try await ppm.decode() }
                 throw TileError.decodeFailed("Android could not read this picture")
             }
-            return DecodeResult(image: AndroidTileImage(bitmap), isSampled: bitmap.width == w || bitmap.height == h)
+            // Under the box in a side although it should cover it: the source is that small, nothing was taken away.
+            let short = fit == .cover && ((w.map { bitmap.width < $0 } ?? false) || (h.map { bitmap.height < $0 } ?? false))
+            return DecodeResult(image: AndroidTileImage(bitmap), isSampled: !short && (bitmap.width == w || bitmap.height == h))
         }
     }
 }
+
+#if os(Android)
+/// `content:` and `android.resource:` addresses and the app's assets, which only Android's resolver and assets can read
+/// (Coil's `ContentUriFetcher` and `AssetUriFetcher`).
+public struct AndroidContentFetcherFactory: FetcherFactory {
+    public init() {}
+
+    public func create(data: ImageData, options: DecodeOptions, imageLoader: any ImageLoader) -> (any Fetcher)? {
+        let address: String
+        switch data {
+        case .url(let url): address = url.absoluteString
+        case .urlString(let string): address = string
+        default: return nil
+        }
+        let asset = "file:///android_asset/"
+        if address.hasPrefix(asset) { return Content(address: "asset:" + address.dropFirst(asset.count), options: options) }
+        guard address.hasPrefix("content:") || address.hasPrefix("android.resource:") else { return nil }
+        return Content(address: address, options: options)
+    }
+
+    private struct Content: Fetcher {
+        let address: String, options: DecodeOptions
+        func fetch() async throws -> FetchResult {
+            // The longest side is all that can be asked for before the shape is known, which would leave a picture that is to
+            // fill its box too small.
+            var longest: Int?
+            if options.scale == .fit, let w = options.size.width.pixelValue, let h = options.size.height.pixelValue { longest = max(w, h) }
+            guard let bitmap = await ImageBitmap.decode(contentsOf: address, maxPixelSize: longest) else {
+                throw TileError.decodeFailed("Android could not read \(address)")
+            }
+            return .image(AndroidTileImage(bitmap), isSampled: longest.map { max(bitmap.width, bitmap.height) == $0 } ?? false, dataSource: .disk)
+        }
+    }
+}
+#endif
 
 /// `Context.getCacheDir()`, found without a Context: the process is named after the app's package.
 func androidCacheFolder() -> URL? {

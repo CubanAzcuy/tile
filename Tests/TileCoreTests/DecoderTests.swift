@@ -365,6 +365,57 @@ final class DecoderTests: XCTestCase {
 
     // MARK: PNG
 
+    /// What a real encoder writes: dynamic Huffman blocks and all five row filters (`zlib.compress(rows, 9)`).
+    func testPNGDynamicHuffmanWithEveryFilter() async throws {
+        let stream = """
+            eNq1mV20I1MWgHdONVNDz4iaNoJGsFFoBI1C04WL4z+4iNYILgoHQSNoLWgEjYMgaASN+A8O4j9oxOgxMWNmzpqfterBQx76IQ8e+qEfpuoklarc3zbdd629
+            ap1bd9eX1L3rq73PLgAATYeNk/BbCjMLsFkTDRO34JiI4zZl3M6iO7gUK3TXHN09Tfe0Wcpm+6XZATl2UIXNc/l8ix9R5kfFOeX8eFOc1BSnFMQwFWcmxQJd
+            ngMyq8sLk/JiKi8tAGvCVSZcw+G6OOTLeLOFS1y8rYJLc3h3mt5r0/ttytP0kRx9rMKecNlyiz1bZs/H2YucV03+WpO/WeBvUy6S4gNdfATiU13EYpZ/A1oC
+            NBM0b51GLQOaA1oBtCJoFdRqoNVBa4HmgtZBzbvhOGhJ0FKgUdTSoGVBy6v8MmpV8POboEnQ2qiticJNPzmEo1aBCBy1DkTgqFGIwFErQwSOWhu6cOLdwDhh
+            R47RxdicsclTxgaFaySHJGkQ0yApg9heIKEG+ckgGYP8bBAHyS8GWWuQokG4F0hmG2SOQWoGmWuQeUiGDNIyyLBBXIOMIOkYZLEK3SBxkyRKJFkiZomkSj7Z
+            44dwJI4RgaPPD+FI5hkROJIRIwJHEjdIwvC++Qz/PnSIJSFmRm7aiayrEFujchLqR1DnvfxUkJCNJFcg1lELCTE3uHA64bBREnUTN7Xx9w5uXsFZbbolpVvX
+            6LYpmqzTnTJsF53t1mBzONs7x/bN8v2z3MrxQzg/rMEP18VQRhxTF8elxIk1kabytLY8oyLPcuRCW55nwgVJuMgEx4bLHbiygle3cRHFG2p4UwpvqdNCht6h
+            07sa9B5Ol+XYg1n2cJY9mmNlzp5q8Gd0/lyGr6jzl1P81Zp4g4paW7xbEe874kNbfmLKz5PyS1PGNs7QqSVuKHVGSewl26MkNieVGMeXuAcflNhLtieR2JxA
+            4knUsSeQbB2lnDa4tlHBkxiICcRS4XsG5CcgGSA/A8kZJAdkLZAZQDiQskEqQKpA5gCZC75nJ4Afw0BcICMl0gGyBshSFb5nEIF7TwiIwBU5hBukDBG494SA
+            CNx7QkAEXiJx6MJnxGzsOdS7J+x55h2Lni7on+x71kHfs3jfMzP8wxTAR3U9A3WmjeGFXXJfYh+OvoshHHsX9uA48E8omKHEoD6oHUi8ic1+R1k8y/5QZH9s
+            sK3ifLbDt2/xHdN8Z8nNvNjDFHu5Yp+amMvFgQV5cEEeyqVdk0e68mgTjs3DCRJOTsOpLTjdwUwcz27guUU8P4sjlF5i08sovSJLc0V6bYNdH2c3Omxxi92a
+            ZrdLfmeeF01+n8sfqPGHuCgVxOMF8SQXT9dExZUvmPKlvHxFytfT8q0WvOPAe3GoN+DjInyWxS8orrTxW4qxTfMs9MxWxdXzLKfU4aq4TiaxKq6OyveM56oS
+            11X+WIltVVxDuPJySol7cNP/MiF8oBJjL2wM12PD7iaYftgq/PXEyVOeGQc+5oPCmBCl/YZT37OUiq7EafAjqyIq8UxP4pLvGY6ReKEKZhCmPAMgy7wIJO7B
+            lcQhfFDimYHEPXgplNiHK3IIN3x+ILFyyIoUy2hI5VC9LzEMSOz9Kh1JbqljP8cOBJ1OOGyWFYYjtiiIRFVs44rtUnKHosSO3DUndwe5ZxlSFPbT4YAWHFSD
+            eRWcX8EjanhUC6mOx1N6UpmeAnQ4R8/s0AVFdk6KZV12YZVdXGCXOpxl+VUOv6bAr6vyvCtuToklRXFbRyzNibtB3luW91PJdflISz5WgycqsLwCz9bg+Ra8
+            qGOV4mtlfBPw7RyKDv2gSD9K0U9d2qjSrwrsG4d9l2WrHBaLl8WkEps9z1rKy77Epmqnu5V4/SVuqeLal9hU7fSAxDiJxBNUynHX/bAmTbanKsMbDq5tUl1C
+            VhjkddVO+56ZZFWJpEskq2I1+h57He8Mw/dslmqnUTW93Xa66Xls+JJ50Ubf4zUGAcP3rIRkuRGBq3Z6lfeQMHyDsyZZXSK5EllbIjNKZCaSWUYErtrpEI6k
+            bUTgSEpGFx6004nAM+/+MuvhmXemFuS0IyV82uAwqyC3LMqtK3Lbpkzqcqc07FKF3RIwh8PeSdi3jvs7aJl4SAcPa+HhDTrUoMe06HEdeqJJ0w47rc7OSLKz
+            OFuYYOdV+QVpfpHOnSa/vMKvLIqrC2JRUdxQETc1xS26LKTlHVV5V0Lew+WyJDxYh4cdeNSEcgeeauEzDXyugSta+HIHXzXpGw6t1em7Sfo+px8m2CdV9nma
+            famzr5usWeHfF/kPBf5jkce2qAeepVRxnagSj7snnkjipsqPSpxSe+JJJB67J55IYh8+SmJ74g7W/jUb3LFSTj9cm1kPOt5uJaaqnfaK5X9UvVxtkDz40a3E
+            vmeRSuztWYdUsZSqXnqeLQI/vGKpq3Z6eRRe8skh3CCrIQL3nhAQgStyCPeeEBCBG347vbxbiS0c8Kzf9ObVsawaV2/RHNNOW6qt7Sbn1JGjv1W1+p6ZgxJj
+            +PfLq2vLEIEPttPdrj6EY4xDBB5pp7eq4Owqbt/AHdu4s4lmju7RpHtZdJ8anWvTAyU7uMgOpcxOsCM77GiXH+vyEzr85AQ/lfLTiyIjxdm2OLcmzrfESFNe
+            kpOXmfKKtsw15LVVuL4CN1ZhcQNubcPtJt6Zw2IT77PwgRo+ZNOSpI8X6ZOUPp2glQ57wWUvueyVDns9wd6i/J0if0/yus0/rvHPLPFFU6zMiW9N8ae2+HND
+            tqrybxX5j6qMbe1VNV15YwYSZ5U6XYkrystJJM6obWtX4rLa5taDPbFr9iROBntiChG4Sq5OKnEIV8aHcPS/TE9ie4Je116HTnh0zmAPbOMGhUcjaOm9Dclm
+            QziFxL9MLHFjlMSl0RInohIb40j8y8QSNyaROLonjlZizxgKgxIHnrVU4ex7ZgbFckBi5Zm3aIxXiacHDts12A5Nhi7bNc52p2xPzlNtvl+GH9DiB2X5PBDz
+            q+IIRxxlCZoQx+vyJF2ekpDDljzTkQuqcA5ANgsXtuDiDFzaRsbxKorXxPE6F/NNenODLmnS21y6NE7vpuxezu5vM55hj7TYY1n+BPDlVf6sw5+3+IsJUdXF
+            a7p4MyHetoRw5AdV+RHIT7Oy0ZJfZeCbNnzHYRWFv8Thry7+vYmygf9uYmx7YAODrb7E/cHWZBKbPc/60+moxGMHW32J+4OtdZHYh5ujJZ5wOj1JJ2zBeiVP
+            D1zbfHhBOJ32PFupptMZFU4wnS6o8D0zyewSwRKZ4+1ZS73p9LCKkWA6vUh1vH6xxO4AOYAjWWlE4MF0ugcfbKfnmT5/qESGVYwE0+kefOx0epRn0ejqYiuH
+            2sqzRFCJx8a6SLxB4bCTy3dp8910PifF93b4vjWxf1xYeXFIRxxWEIcn5VBTHlOUx2XkiZZMm3CaCWdYcFYGFhbhvCZekMSLCuh08PI8XhmnV9foIofekKI3
+            6fSWNiu47I42u0tn96TYMoc/WOMPx/mjeV7u8KcK4pmkeK4pVhTFyxnxqiXfMGXNlO9a8v2M/LAInzTh8yR8WYCvO9DM4/dx/KGGPzr4Uwr/qdN/tel/Xeq2
+            aQyTYlKJzV/3iunXShzCzalfMf2fEq//yemEa7NGFoTF0g6m0xkVjhclv1iuBVJU0a/Ec4PB1pCaHnsxAsozIItVjK3EdjCd7sENnx/CS2ElnhtMp0N4MJ3u
+            wY1oJQ7a6e5bnf7A2Qoa5v5bIDvSTlvdfBx4C2SpdroTFNfodDoVaaet4IOir5jsSDttBdPpEI49iXvwsJ3+H8bh19o=
+            """
+        let idat = try XCTUnwrap(Data(base64Encoded: stream, options: .ignoreUnknownCharacters))
+        let data = makePNG(width: 64, height: 40, colorType: 2, idat: [UInt8](idat))
+        let result = try await decode(PNGDecoderFactory(), data)
+        let image = try XCTUnwrap(result.image as? BitmapImage)
+        var wrong = 0
+        for y in 0..<40 {
+            for x in 0..<64 {
+                let p = pixel(image, x: x, y: y)
+                let want = [(x * 3 + y) & 255, (x * x + y * 7) % 31 * 8, (x / 5 + y / 3) % 7 * 36]
+                if [Int(p.r), Int(p.g), Int(p.b)] != want { wrong += 1 }
+            }
+        }
+        XCTAssertEqual(wrong, 0)
+    }
+
     func testPNGRGBStoredBlock() async throws {
         let raw: [UInt8] = [0] + [255, 0, 0, 0, 255, 0] // filter 0, one red + one green pixel
         let data = makePNG(width: 2, height: 1, colorType: 2, idat: zlibStored(raw))
@@ -553,6 +604,14 @@ final class DecoderTests: XCTestCase {
         let image = try XCTUnwrap(result.image as? BitmapImage)
         XCTAssertEqual(image.width, 2)
         XCTAssertEqual(image.height, 1)
+    }
+
+    func testImageIOFillCoversBothSides() async throws {
+        let data = makePNG(width: 40, height: 10, colorType: 2, idat: zlibStored([UInt8](repeating: 0, count: 10 * (1 + 40 * 3))))
+        let result = try await decode(ImageIODecoderFactory(), data, options: DecodeOptions(size: .fixed(10, 10), scale: .fill))
+        let image = try XCTUnwrap(result.image as? BitmapImage)
+        XCTAssertGreaterThanOrEqual(image.width, 10)
+        XCTAssertGreaterThanOrEqual(image.height, 10)
     }
 
     func testImageIODecoderFactoryRejectsPPM() throws {

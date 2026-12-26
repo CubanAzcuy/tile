@@ -23,9 +23,7 @@ final class HTTPDateTests: XCTestCase {
         XCTAssertNil(HTTPDateParser.parse("tomorrow"))
     }
 
-    #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
-    private typealias Moment = SwiftMultiplatformFoundation.Date
-
+    /// Both parsers refuse these.
     func testWhatIsNotADate() {
         for text in ["", "0", "-1", "Sun, 31 Nov 1994 08:49:37 GMT", "Sun, 06 Nov 1994 24:00:00 GMT",
                      "Sun, 06 Nov 1994 08:49 GMT", "Sun, 06 Xyz 1994 08:49:37 GMT", "Sun, 06 Nov 1994 08:49:37 CET",
@@ -33,6 +31,9 @@ final class HTTPDateTests: XCTestCase {
             XCTAssertNil(HTTPDateParser.parse(text), text)
         }
     }
+
+    #if TILE_NO_FOUNDATION && (os(Android) || os(Linux))
+    private typealias Moment = SwiftMultiplatformFoundation.Date
 
     /// Any moment comes back from what `format` wrote, to the second.
     func testRoundTrip() {

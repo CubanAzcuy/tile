@@ -6,6 +6,9 @@ import Foundation
 #if TILE_NO_FOUNDATION && os(Linux)
 import Glibc
 #endif
+#if os(Android)
+import Android
+#endif
 
 /// Cross-platform default directories, used by the disk cache.
 public enum PlatformPaths {
@@ -13,7 +16,8 @@ public enum PlatformPaths {
     /// appended with `subdirectory`.
     ///
     /// - Apple platforms: `<Caches>/Tile`
-    /// - Linux / Android: `$XDG_CACHE_HOME/Tile` or `~/.cache/Tile`
+    /// - Linux: `$XDG_CACHE_HOME/Tile` or `~/.cache/Tile`
+    /// - Android: `Tile` in the app's cache folder
     /// - Windows: `%LOCALAPPDATA%/Tile`
     /// - Fallback everywhere: `<temporaryDirectory>/Tile`
     ///
@@ -32,6 +36,16 @@ public enum PlatformPaths {
         }
         #elseif TILE_NO_FOUNDATION && os(Android)
         base = fileManager.temporaryDirectory.appendingPathComponent("Tile", isDirectory: true)    // the app's cache folder
+        #elseif os(Android)
+        // An app has no HOME it may write to: its cache folder, found by the package the process is named after.
+        let line = (try? Data(contentsOf: URL(fileURLWithPath: "/proc/self/cmdline"))) ?? Data()
+        let package = String(decoding: line.prefix { $0 != 0 }, as: UTF8.self).split(separator: ":").first.map(String.init)
+        if let package, package.contains(".") {
+            base = URL(fileURLWithPath: "/data/user/\(getuid() / 100_000)/\(package)/cache", isDirectory: true)
+                .appendingPathComponent("Tile", isDirectory: true)
+        } else {
+            base = fileManager.temporaryDirectory.appendingPathComponent("Tile", isDirectory: true)
+        }
         #elseif os(Windows)
         if let localAppData = ProcessInfo.processInfo.environment["LOCALAPPDATA"], !localAppData.isEmpty {
             base = URL(fileURLWithPath: localAppData, isDirectory: true)

@@ -62,12 +62,20 @@ public protocol StreamingNetworkClient: NetworkClient {
 public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     private let session: URLSession
 
-    public init(session: URLSession = URLSession(configuration: .ephemeral)) {
+    public init(session: URLSession = URLSessionNetworkClient.defaultSession()) {
         self.session = session
     }
 
+    /// Without URLSession's own cache (Tile keeps what it needs), and giving up on a silent server after 10 s, as Android does.
+    public static func defaultSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        return URLSession(configuration: configuration)
+    }
+
     public func execute(_ request: NetworkRequest) async throws -> NetworkResponse {
-        var urlRequest = URLRequest(url: request.url)
+        var urlRequest = URLRequest(url: request.url, timeoutInterval: session.configuration.timeoutIntervalForRequest)
         urlRequest.httpMethod = request.method
         for (name, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)

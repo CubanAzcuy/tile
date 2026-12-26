@@ -37,19 +37,20 @@ public func SubcomposeAsyncImage(
     colorFilter: ColorFilter? = nil,
     filterQuality: FilterQuality = .low,
     crossfadeMillis: Int = 0,
+    onState: (@MainActor @Sendable (AsyncImageLoadState) -> Void)? = nil,
     file: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
 ) {
     var m = modifier
     var effectiveRequest = request
+    if contentScale != .none, !request.scaleIsSet { effectiveRequest.scale = contentScale.requestScale }
     if contentScale != .none, let fixed = request.sizeResolver as? FixedSizeResolver,
        fixed == FixedSizeResolver(size: .original) {
         // No explicit size: decode at the laid-out size by feeding a remembered
         // `ConstraintsSizeResolver` from layout measurement.
         let resolver = remember(file: file, line: line, column: column) { ConstraintsSizeResolver() }
-        effectiveRequest = request.size(resolver)
-        effectiveRequest = effectiveRequest.scale(contentScale.requestScale)
+        effectiveRequest = effectiveRequest.size(resolver)
         let density = LocalDensity.current.density
         m = m.layout(file: file, line: line, column: column) { measurable, constraints in
             resolver.setConstraints(constraints, density: density)
@@ -65,13 +66,12 @@ public func SubcomposeAsyncImage(
         fallback: nil,
         filterQuality: filterQuality,
         crossfadeMillis: crossfadeMillis,
+        onState: onState,
         file: file,
         line: line,
         column: column
     )
-    // Reading the state subscribes this scope, so a state transition
-    // recomposes (and thereby re-measures) only this layout.
-    _ = painter.state.value
+    // The state is read while measuring, so a state transition re-measures only this layout.
     SubcomposeLayout(m, file: file, line: line, column: column) { measureScope, constraints in
         // Read here: the size `m` just gave may have found the picture in memory.
         let state = painter.state.value
