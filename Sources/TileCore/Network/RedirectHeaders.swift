@@ -28,17 +28,13 @@ extension RedirectHeaders {
     }
 }
 
-/// Takes the private headers off a redirect to another server.
+/// Takes the private headers off a redirect to another server. It holds nothing, so one does for any number of requests.
 final class RedirectGuard: NSObject, URLSessionTaskDelegate {
-    private let original: URL
-    private let names: [String]
-    init(_ request: NetworkRequest) { original = request.url; names = RedirectHeaders.privateNames(request.headers.keys) }
-
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         var next = request
-        if let url = next.url, RedirectHeaders.leavesServer(from: original, to: url) {
-            for name in names { next.setValue(nil, forHTTPHeaderField: name) }
+        if let first = task.originalRequest, let old = first.url, let url = next.url, RedirectHeaders.leavesServer(from: old, to: url) {
+            for name in RedirectHeaders.privateNames((first.allHTTPHeaderFields ?? [:]).keys) { next.setValue(nil, forHTTPHeaderField: name) }
         }
         completionHandler(next)
     }

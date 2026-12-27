@@ -57,12 +57,14 @@ final class RedirectTests: XCTestCase {
         let server = try RedirectServer()
         defer { server.stop() }
         let headers = ["X-Emby-Token": "secret", "Authorization": "secret", "Accept": "image/*"]
-        func sent(_ path: String) async throws -> String {
+        func sent(_ path: String, _ client: PlatformNetworkClient = PlatformNetworkClient()) async throws -> String {
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)\(path)"))
-            return String(decoding: try await PlatformNetworkClient().execute(NetworkRequest(url: url, headers: headers)).body, as: UTF8.self)
+            return String(decoding: try await client.execute(NetworkRequest(url: url, headers: headers)).body, as: UTF8.self)
         }
         let away = try await sent("/away"), here = try await sent("/here"), direct = try await sent("/end")
         XCTAssertEqual(away, "accept: image/*")
+        let ownSession = try await sent("/away", PlatformNetworkClient(session: URLSession(configuration: .ephemeral)))
+        XCTAssertEqual(ownSession, "accept: image/*", "a session of the app's own")
         XCTAssertEqual(direct, "accept: image/*, authorization: secret, x-emby-token: secret")
         XCTAssertTrue(here.contains("x-emby-token: secret"), here)
     }

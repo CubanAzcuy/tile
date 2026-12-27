@@ -63,7 +63,12 @@ public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
     private let session: URLSession
 
     public init(session: URLSession = URLSessionNetworkClient.defaultSession()) {
+        #if canImport(FoundationNetworking)
+        // A redirect is only shown to the session's own delegate there, not to one given with the request.
+        self.session = session.delegate == nil ? URLSession(configuration: session.configuration, delegate: RedirectGuard(), delegateQueue: nil) : session
+        #else
         self.session = session
+        #endif
     }
 
     /// Without URLSession's own cache (Tile keeps what it needs), and giving up on a silent server after 10 s, as Android does.
@@ -71,7 +76,7 @@ public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 10
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
     }
 
     public func execute(_ request: NetworkRequest) async throws -> NetworkResponse {
@@ -81,7 +86,7 @@ public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
         // A session with a delegate of its own keeps its own rule for redirects.
-        let (data, urlResponse) = try await session.data(for: urlRequest, delegate: session.delegate == nil ? RedirectGuard(request) : nil)
+        let (data, urlResponse) = try await session.data(for: urlRequest, delegate: session.delegate == nil ? RedirectGuard() : nil)
         let statusCode = (urlResponse as? HTTPURLResponse)?.statusCode ?? 200
         var headers: [String: String] = [:]
         if let http = urlResponse as? HTTPURLResponse {
