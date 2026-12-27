@@ -80,7 +80,8 @@ public final class URLSessionNetworkClient: NetworkClient, @unchecked Sendable {
         for (name, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
-        let (data, urlResponse) = try await session.data(for: urlRequest)
+        // A session with a delegate of its own keeps its own rule for redirects.
+        let (data, urlResponse) = try await session.data(for: urlRequest, delegate: session.delegate == nil ? RedirectGuard(request) : nil)
         let statusCode = (urlResponse as? HTTPURLResponse)?.statusCode ?? 200
         var headers: [String: String] = [:]
         if let http = urlResponse as? HTTPURLResponse {

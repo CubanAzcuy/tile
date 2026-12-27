@@ -24,6 +24,7 @@ public final class SwiftMultiplatformHttpNetworkClient: StreamingNetworkClient {
     private func wire(_ request: NetworkRequest) -> HttpRequest {
         var out = HttpRequest(request.url.absoluteString, method: request.method)
         for (name, value) in request.headers { out.headers.add(name, value) }
+        out.privateHeaders = RedirectHeaders.privateNames(request.headers.keys)
         // Some servers refuse a request without one.
         if out.headers["User-Agent"] == nil { out.headers["User-Agent"] = "Tile/1.0" }
         return out
