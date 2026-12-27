@@ -115,7 +115,12 @@ public final class AsyncImagePainter: Painter, RememberObserver, @unchecked Send
             // Cache hits convert synchronously so frame-0 rendering has no async gap; fetched images convert and upload
             // off the main thread.
             if result.dataSource == .memoryCache {
-                show(result.image, result.image.keptSwiftMultiplatformBitmap(), fade: false)
+                let bitmap = result.image.keptSwiftMultiplatformBitmap()
+                #if os(Android)
+                // Kept in memory, but Android may have dropped it from the graphics memory: sending it back while a frame is drawn is late.
+                if let bitmap { Task.detached(priority: .userInitiated) { await bitmap.prepareToDraw() } }
+                #endif
+                show(result.image, bitmap, fade: false)
             } else {
                 conversion = Task { @MainActor [weak self] in
                     let bitmap = await result.image.prepareKeptSwiftMultiplatformBitmap()
