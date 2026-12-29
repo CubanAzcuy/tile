@@ -433,6 +433,9 @@ import SwiftMultiplatform
 
 @MainActor
 final class AsyncImagePainterTests: XCTestCase {
+    #if os(Linux)
+    override func setUpWithError() throws { try startSkia() }
+    #endif
     private func shown(_ painter: AsyncImagePainter, result: ImageResult) async {
         let loader = StubImageLoader(result: result)
         painter.bind(request: ImageRequest(urlString: "p"), imageLoader: loader)

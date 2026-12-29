@@ -34,7 +34,16 @@ private func picture(_ tag: Int) -> BitmapImage {
     BitmapImage(width: 2, height: 2, pixels: Data(repeating: UInt8(tag), count: 16))
 }
 
+#if os(Linux)
+/// Pictures are made by Skia, which the first window of an app starts, or the first page of a test.
+func startSkia() throws { try runComposeUiTest { t in try t.setContent {} } }
+#endif
+
 final class PictureStateTests: XCTestCase {
+    #if os(Linux)
+    override func setUpWithError() throws { try startSkia() }
+    #endif
+
     private func turn(until done: () -> Bool = { false }, seconds: TimeInterval = 3) {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
