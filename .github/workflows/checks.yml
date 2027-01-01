@@ -1,0 +1,25 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run pointless. A run on main goes on.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    uses: CubanAzcuy/swift-multiplatform-tools/.github/workflows/library-checks.yml@main
+    with:
+      macos: true
+      ios: true
+      linux: true
+      android: true
+      products: TileCore TileUI
+      neighbours: swift-multiplatform swift-multiplatform-android swift-multiplatform-http
