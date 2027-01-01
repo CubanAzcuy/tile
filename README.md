@@ -29,6 +29,77 @@ func Poster(url: String) {
 
 An image without a size of its own is decoded at the size it is shown with. Loading never recomposes the caller.
 
+## Examples
+
+**While it loads, and if it fails.** Give painters:
+
+```swift
+AsyncImage(
+    urlString: url,
+    contentDescription: "Poster",
+    modifier: Modifier.empty.size(120),
+    placeholder: ColorPainter(Color(0xFFE0E0E0)),
+    error: ColorPainter(Color(0xFFB3261E)),
+    contentScale: .crop
+)
+```
+
+**Your own composables for each state:**
+
+```swift
+SubcomposeAsyncImage(
+    request: ImageRequest(urlString: url),
+    contentDescription: "Poster",
+    modifier: Modifier.empty.size(120),
+    loading: { _ in
+        CircularProgressIndicator()
+    },
+    error: { _, _ in
+        BasicText("No picture")
+    }
+)
+```
+
+**A round picture from a server that wants a token:**
+
+```swift
+var request = ImageRequest(urlString: url)
+    .transformations([CircleCropTransformation()])
+request.headers = ["Authorization": "Bearer \(token)"]
+
+AsyncImage(
+    request: request,
+    contentDescription: "Profile picture",
+    modifier: Modifier.empty.size(48)
+)
+```
+
+**One loader for the whole app.** Set it once, at start:
+
+```swift
+SingletonImageLoader.set(
+    ImageLoaderBuilder()
+        .platformDefaults()
+        .maxConcurrentFetches(8)
+        .build()
+)
+```
+
+**Without UI,** with `TileCore` alone:
+
+```swift
+let loader = ImageLoaderBuilder()
+    .platformDefaults()
+    .build()
+
+switch await loader.execute(ImageRequest(urlString: url)) {
+case .success:
+    print("Loaded, and now in the cache")
+case .failure:
+    print("Failed")
+}
+```
+
 ## What it does
 
 - **Shares work:** the same image asked for twice is loaded once. It is cancelled only when nobody wants it any more.
