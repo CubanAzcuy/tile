@@ -17,8 +17,13 @@ import TileCore
 
 @Composable
 func Poster(url: String) {
-    AsyncImage(request: ImageRequest(urlString: url), contentDescription: "Poster",
-               modifier: Modifier.empty.size(120), contentScale: .crop, crossfadeMillis: 200)
+    AsyncImage(
+        request: ImageRequest(urlString: url),
+        contentDescription: "Poster",
+        modifier: Modifier.empty.size(120),
+        contentScale: .crop,
+        crossfadeMillis: 200
+    )
 }
 ```
 
