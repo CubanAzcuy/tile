@@ -6,7 +6,7 @@ disabled_rules:
   # swift format places braces, also on their own line after a condition of several lines.
   - opening_brace
 line_length:
-  warning: 160
+  warning: 100
   error: 1000
   ignores_urls: true
 excluded:
@@ -14,13 +14,14 @@ excluded:
   - "**/.build"
   - "**/build"
   - DerivedData
+  - Tools/ComposeLintTests   # wrong on purpose: the lint's own fixtures
 
 # Compose Lint analogues as SwiftLint regex rules (subset of Tools/ComposeLint.swift, which also understands
 # composable bodies: run `swift Tools/ComposeLint.swift <dirs>` for the full set).
 custom_rules:
   compose_unremembered_state:
     name: "UnrememberedMutableState"
-    regex: '^(?!.*\b(remember|rememberSaveable|retain)\b).*=\s*(mutableStateOf|mutableIntStateOf|mutableFloatStateOf|mutableStateListOf|mutableStateMapOf)\('
+    regex: '^(?![^\n]*\b(remember|rememberSaveable|retain)\b)[^\n]*=[ \t]*(mutableStateOf|mutableIntStateOf|mutableFloatStateOf|mutableStateListOf|mutableStateMapOf)\('
     message: "State created without remember resets on every recomposition (ignore in classes / view models)"
     severity: warning
   compose_launched_effect_literal_key:
@@ -30,6 +31,6 @@ custom_rules:
     severity: warning
   compose_modifier_default:
     name: "ModifierParameter"
-    regex: 'modifier:\s*Modifier\s*=\s*(?!\.empty\b|Modifier\.empty\b|Modifier\(\))'
+    regex: 'modifier:\s*Modifier\s*=(?!\s*(\.empty\b|Modifier\.empty\b|Modifier\(\)))'
     message: "modifier should default to .empty"
     severity: warning

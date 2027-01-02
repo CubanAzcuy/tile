@@ -15,6 +15,7 @@ When you are done, run the checks from the repo and fix what they say:
 ## Fix
 
 1. `../swift-multiplatform-tools/lint/check.sh fix` formats and corrects what a tool can, in the changed files.
+   Lines are 100 columns; a chain of two or more calls has each `.call()` on its own line, the base on the first.
 2. `../swift-multiplatform-tools/lint/check.sh explain` shows each Compose finding with why and how. No Compose rule is fixed
    automatically: change each by judgment. A `remember` or a key in the wrong place changes what the app does.
 3. Run the tests, then `check.sh` again.
