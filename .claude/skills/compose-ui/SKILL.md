@@ -12,6 +12,13 @@ When you are done, run the checks from the repo and fix what they say:
 
     ../swift-multiplatform-tools/lint/check.sh
 
+## Fix
+
+1. `../swift-multiplatform-tools/lint/check.sh fix` formats and corrects what a tool can, in the changed files.
+2. `../swift-multiplatform-tools/lint/check.sh explain` shows each Compose finding with why and how. No Compose rule is fixed
+   automatically: change each by judgment. A `remember` or a key in the wrong place changes what the app does.
+3. Run the tests, then `check.sh` again.
+
 ## Composables
 
 - `@Composable func Name(...)`. One that emits UI is PascalCase and returns nothing. One that returns a value is camelCase (`rememberThing`).

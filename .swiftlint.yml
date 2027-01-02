@@ -3,6 +3,8 @@
 disabled_rules:
   # Code translated from Compose keeps Google's names, many of them one or two letters.
   - identifier_name
+  # swift format places braces, also on their own line after a condition of several lines.
+  - opening_brace
 line_length:
   warning: 160
   error: 1000
