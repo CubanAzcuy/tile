@@ -17,6 +17,7 @@ jobs:
   checks:
     uses: CubanAzcuy/swift-multiplatform-tools/.github/workflows/library-checks.yml@main
     with:
+      lint: true
       macos: true
       ios: true
       linux: true

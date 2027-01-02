@@ -1,0 +1,33 @@
+# The same file in every repo of ours: swift-multiplatform-tools/lint/.swiftlint.yml is the source, and check.sh fails when a
+# copy differs. What fails the check is in lint/error-rules.txt there; everything else SwiftLint finds is a warning.
+disabled_rules:
+  # Code translated from Compose keeps Google's names, many of them one or two letters.
+  - identifier_name
+line_length:
+  warning: 160
+  error: 1000
+  ignores_urls: true
+excluded:
+  - .build
+  - "**/.build"
+  - "**/build"
+  - DerivedData
+
+# Compose Lint analogues as SwiftLint regex rules (subset of Tools/ComposeLint.swift, which also understands
+# composable bodies: run `swift Tools/ComposeLint.swift <dirs>` for the full set).
+custom_rules:
+  compose_unremembered_state:
+    name: "UnrememberedMutableState"
+    regex: '^(?!.*\b(remember|rememberSaveable|retain)\b).*=\s*(mutableStateOf|mutableIntStateOf|mutableFloatStateOf|mutableStateListOf|mutableStateMapOf)\('
+    message: "State created without remember resets on every recomposition (ignore in classes / view models)"
+    severity: warning
+  compose_launched_effect_literal_key:
+    name: "LaunchedEffectConstantKey"
+    regex: 'LaunchedEffect\(\s*(true|false|nil)\s*\)'
+    message: "Key LaunchedEffect on the inputs it reads"
+    severity: warning
+  compose_modifier_default:
+    name: "ModifierParameter"
+    regex: 'modifier:\s*Modifier\s*=\s*(?!\.empty\b|Modifier\.empty\b|Modifier\(\))'
+    message: "modifier should default to .empty"
+    severity: warning
